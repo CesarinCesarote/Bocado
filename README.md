@@ -1,0 +1,11 @@
+# Bocado
+
+Diario personal de calorías y macros. Web app instalable (PWA) para iPhone: ábrela en Safari y usa Compartir → «Añadir a pantalla de inicio».
+
+- Escáner de códigos de barras y búsqueda en Open Food Facts
+- Base de referencia de alimentos básicos (USDA FoodData Central / BEDCA)
+- Objetivos con Mifflin-St Jeor (definición, mantenimiento, volumen) o fijados a mano
+- Recetas, favoritos, recientes, peso, medidas y mantenimiento real estimado
+- Funciona sin conexión; los datos se guardan solo en el dispositivo (exportables)
+
+Terceros: ZXing for JS (Apache 2.0), datos de Open Food Facts (ODbL).

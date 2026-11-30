@@ -1,0 +1,20 @@
+BOCADO · tu diario de calorías y macros
+
+Cómo ponerla en tu iPhone (unos 5 minutos, gratis):
+
+1. Entra en github.com y crea una cuenta si no tienes.
+2. Arriba a la derecha: "+" > "New repository". Nombre: bocado. Público. Pulsa "Create repository".
+3. En el repositorio vacío pulsa "uploading an existing file" y arrastra TODOS los archivos
+   de esta carpeta (no la carpeta, los archivos). Pulsa "Commit changes".
+4. Settings > Pages > Source: "Deploy from a branch" > Branch: main / (root) > Save.
+   En 1-2 minutos aparecerá la dirección: https://TU-USUARIO.github.io/bocado/
+5. Abre esa dirección en Safari en el iPhone > botón Compartir > "Añadir a pantalla de inicio".
+6. Ábrela siempre desde el icono. La primera vez que escanees, acepta el permiso de cámara.
+
+Datos: se guardan solo en tu iPhone (dentro de la app instalada). Haz de vez en cuando
+Ajustes > Exportar copia de seguridad y guárdala en Archivos/iCloud.
+
+Actualizar la app: sube los archivos nuevos al mismo repositorio. Tus datos no se pierden.
+
+Terceros: zxing.min.js es ZXing for JS (Apache License 2.0, https://github.com/zxing-js/library).
+Datos de productos: Open Food Facts (ODbL). Valores de referencia: USDA FoodData Central y BEDCA.

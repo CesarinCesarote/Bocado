@@ -23,6 +23,8 @@ const IC = {
   star: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
   starOn: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
   send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
+  stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>',
   x: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 };
 
@@ -256,6 +258,7 @@ function show(v) {
   $$('.tabbar button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   $$('.view').forEach(s => s.classList.toggle('on', s.id === 'v-' + v));
   document.body.classList.toggle('chatv', v === 'chat');
+  if (v !== 'chat' && recOn && rec) rec.stop();
   render();
   if (v !== 'chat') window.scrollTo(0, 0);
 }
@@ -1048,8 +1051,30 @@ function unitGrams(food, label) {
   const u = (food.u || []).find(x => norm(x[0]).startsWith(norm(label)));
   return u ? u : null;
 }
+const NW = { cero: 0, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiuno: 21, veintiun: 21, veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29, treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500, seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700, ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900, mil: 1000 };
+// «ciento cincuenta gramos» → «150 gramos»; deja «un/una/medio» sueltos para el contador de unidades
+function wordsToDigits(n) {
+  const toks = n.split(/(\s+)/); const out = []; let i = 0;
+  while (i < toks.length) {
+    const w = toks[i];
+    if (NW[w] != null && !((w === 'un' || w === 'una' || w === 'uno') )) {
+      let total = 0, cur = 0, j = i, last = i;
+      while (j < toks.length) {
+        const t = toks[j];
+        if (/^\s+$/.test(t)) { j++; continue; }
+        if (t === 'y' && j > i && NW[(toks[j + 2] || '')] != null && NW[toks[j + 2]] < 10 && cur % 100 >= 30) { j++; continue; }
+        if (NW[t] == null || (t === 'un' || t === 'una' || t === 'uno') && j === i) break;
+        const v = NW[t];
+        if (v === 1000) { total += (cur || 1) * 1000; cur = 0; } else cur += v;
+        last = j; j++;
+      }
+      out.push(String(total + cur)); i = last + 1;
+    } else { out.push(w); i++; }
+  }
+  return out.join('');
+}
 function localParse(text) {
-  let n = norm(text);
+  let n = wordsToDigits(norm(text));
   const meal = detectMeal(n);
   const ayer = /(^|[^a-z])ayer/.test(n);
   n = n.replace(/\b(hoy|ayer|he|hemos|me he|tomado|comido|cenado|desayunado|merendado|almorzado|picado|bebido|para|de|en el|en la|el|la|al)\s+(desayuno|desayunar|comida|comer|merienda|merendar|cena|cenar|almuerzo|almorzar|snack|snacks|picoteo)\b/g, ' ')
@@ -1073,6 +1098,7 @@ function localParse(text) {
     const um = seg.match(/^([a-z]+)\s+(de|del)\s+(.*)$/) || seg.match(/^([a-z]+)\s+(.*)$/);
     if (um) { const uw = UNITW.find(x => x[0] === um[1]); if (uw) { unitW = uw[1]; seg = um[um.length - 1]; } }
     seg = seg.replace(/^(de|del)\s+/, '').trim();
+    if (qty != null && qty >= 20 && !unitW) { grams = qty; qty = null; }
     if (!seg) continue;
     const r = matchFood(seg);
     if (!r) { missing.push(seg); continue; }
@@ -1143,6 +1169,41 @@ En "respuesta" escribe una frase corta en español; no repitas la lista de alime
 function chatPush(msg) { S.chat.push(Object.assign({ id: uid(), t: Date.now() }, msg)); if (S.chat.length > 80) S.chat.splice(0, S.chat.length - 80); save(); }
 function remainingLine() { const T = sumE((S.days[today()] || { e: [] }).e), G = targets(), r = G.k - T.k; return r >= 0 ? `Te quedan ${n0(r)} kcal hoy (P ${n0(Math.max(0, G.p - T.p))} g por cubrir).` : `Hoy vas ${n0(-r)} kcal por encima del objetivo.`; }
 let chatBusy = false;
+/* voz a texto (reconocimiento de voz del sistema, en español) */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, recOn = false, recBase = '';
+function setMic(on) {
+  recOn = on;
+  const b = $('#chMic'); if (!b) return;
+  b.classList.toggle('on', on); b.innerHTML = on ? IC.stop : IC.mic;
+  b.setAttribute('aria-label', on ? 'Parar grabación' : 'Grabar audio');
+  const ta = $('#chIn'); if (ta) ta.placeholder = on ? 'Te escucho…' : '¿Qué has comido?';
+}
+function toggleRec() {
+  if (recOn && rec) { rec.stop(); return; }
+  if (!SR) { toast('Tu iPhone no permite dictado aquí: usa el micrófono del teclado'); return; }
+  const ta = $('#chIn');
+  recBase = ta.value.trim() ? ta.value.trim() + ' ' : '';
+  rec = new SR();
+  rec.lang = 'es-ES'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+  let finals = '';
+  rec.onresult = e => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      const t = e.results[i][0].transcript;
+      if (e.results[i].isFinal) finals += t + ' '; else interim += t;
+    }
+    const box = $('#chIn'); if (box) { box.value = (recBase + finals + interim).replace(/\s+/g, ' ').trimStart(); grow(box); }
+  };
+  rec.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed') toast('Permite el micrófono y el reconocimiento de voz en Ajustes del iPhone');
+    else if (e.error === 'no-speech') toast('No te he oído. Prueba otra vez');
+    else if (e.error !== 'aborted') toast('Error de dictado: ' + e.error);
+  };
+  rec.onend = () => { setMic(false); rec = null; const box = $('#chIn'); if (box && box.value.trim()) { box.value = box.value.trim(); grow(box); } };
+  try { rec.start(); setMic(true); if (navigator.vibrate) navigator.vibrate(15); }
+  catch (err) { setMic(false); toast('No se pudo empezar a grabar'); }
+}
 async function sendChat(text) {
   text = text.trim(); if (!text || chatBusy) return;
   chatPush({ role: 'u', text });
@@ -1179,13 +1240,13 @@ function propCard(msg) {
 function renderChat() {
   const v = $('#v-chat');
   let h = `<div class="ch-top"><h1>Chat</h1>${S.chat.length ? '<button class="lnk" id="chClear">Borrar</button>' : ''}</div><div class="msgs">`;
-  if (!S.chat.length) h += `<div class="msg b"><div class="bub">Cuéntame qué has comido y lo apunto. Por ejemplo:<br>«2 huevos y 80 g de avena de desayuno»<br>«150 g de pechuga a la plancha con 200 g de arroz cocido en la comida»<br>«ayer cené un yogur y un plátano»<br><br>${getKey() ? 'La IA está activada: puedes describirlo como quieras.' : 'Ahora entiendo frases sencillas con tus alimentos. Si activas la IA en Ajustes, entenderé cualquier descripción.'} Puedes dictar con el micrófono del teclado.</div></div>`;
+  if (!S.chat.length) h += `<div class="msg b"><div class="bub">Cuéntame qué has comido y lo apunto. Por ejemplo:<br>«2 huevos y 80 g de avena de desayuno»<br>«150 g de pechuga a la plancha con 200 g de arroz cocido en la comida»<br>«ayer cené un yogur y un plátano»<br><br>${getKey() ? 'La IA está activada: puedes describirlo como quieras.' : 'Ahora entiendo frases sencillas con tus alimentos. Si activas la IA en Ajustes, entenderé cualquier descripción.'} Pulsa el botón del micrófono para decírmelo hablando.</div></div>`;
   S.chat.forEach(m => {
     if (m.role === 'u') h += `<div class="msg u"><div class="bub">${esc(m.text)}</div></div>`;
     else h += `<div class="msg b">${m.text ? `<div class="bub">${esc(m.text)}</div>` : ''}${m.prop ? propCard(m) : ''}</div>`;
   });
   if (chatBusy) h += '<div class="msg b"><div class="bub typing"><i></i><i></i><i></i></div></div>';
-  h += `</div><form class="composer" id="chForm"><textarea id="chIn" rows="1" placeholder="¿Qué has comido?" enterkeyhint="send" aria-label="Describe tu comida"></textarea><button class="send" aria-label="Enviar">${IC.send}</button></form>`;
+  h += `</div><form class="composer" id="chForm"><button type="button" class="mic${recOn ? ' on' : ''}" id="chMic" aria-label="${recOn ? 'Parar grabación' : 'Grabar audio'}">${recOn ? IC.stop : IC.mic}</button><textarea id="chIn" rows="1" placeholder="${recOn ? 'Te escucho…' : '¿Qué has comido?'}" enterkeyhint="send" aria-label="Describe tu comida"></textarea><button class="send" aria-label="Enviar">${IC.send}</button></form>`;
   const prev = $('#chIn', v), draft = prev ? prev.value : '', had = prev && document.activeElement === prev;
   v.innerHTML = h;
   const ta = $('#chIn', v); ta.value = draft; grow(ta); if (had) ta.focus();
@@ -1203,12 +1264,13 @@ function propItemMenu(msg, i) {
 }
 function bindChat() {
   const v = $('#v-chat');
-  v.addEventListener('submit', e => { e.preventDefault(); const ta = $('#chIn', v); const t = ta.value; ta.value = ''; grow(ta); sendChat(t); });
+  v.addEventListener('submit', e => { e.preventDefault(); if (recOn && rec) rec.stop(); const ta = $('#chIn', v); const t = ta.value; ta.value = ''; grow(ta); sendChat(t); });
   v.addEventListener('input', e => { if (e.target.id === 'chIn') grow(e.target); });
   v.addEventListener('keydown', e => { if (e.target.id === 'chIn' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); v.querySelector('#chForm').requestSubmit(); } });
   v.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
     const find = id => S.chat.find(m => m.id === id);
+    if (b.id === 'chMic') { toggleRec(); return; }
     if (b.id === 'chClear') { if (await ask('Borrar chat', 'Se borra la conversación. Lo que ya añadiste al diario se mantiene.', 'Borrar', true)) { S.chat = []; save(); renderChat(); } }
     else if (b.dataset.pa) {
       const m = find(b.dataset.pa); if (!m || m.prop.status !== 'pending') return;

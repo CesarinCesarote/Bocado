@@ -5,6 +5,7 @@ Diario personal de calorías y macros. Web app instalable (PWA) para iPhone: áb
 - Escáner de códigos de barras y búsqueda en Open Food Facts
 - Base de referencia de alimentos básicos (USDA FoodData Central / BEDCA)
 - Objetivos con Mifflin-St Jeor (definición, mantenimiento, volumen) o fijados a mano
+- Chat para registrar comidas describiéndolas (modo básico sin conexión o IA con tu clave de Anthropic)
 - Recetas, favoritos, recientes, peso, medidas y mantenimiento real estimado
 - Funciona sin conexión; los datos se guardan solo en el dispositivo (exportables)
 

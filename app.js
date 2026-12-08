@@ -53,7 +53,7 @@ const DEF = () => ({
   profile: { sex: 'm', age: 18, height: 167, activity: 1.55, phase: 'cut', adjCut: -15, adjBulk: 10, protKg: 2, fatPct: 25 },
   phaseSet: false,
   manual: { on: false, k: 2000, p: 120, c: 240, f: 60 },
-  weights: [], measures: [], days: {}, foods: [], off: {}, recents: [], favs: [], recipes: [], chat: [], lastBackup: null
+  weights: [], measures: [], days: {}, foods: [], off: {}, recents: [], favs: [], recipes: [], chat: [], inboxDone: [], lastBackup: null
 });
 let S;
 function load() {
@@ -250,7 +250,7 @@ function sheet({ title = '', left = 'Cancelar', right = null, body = '', onRight
   if (right) $('.sh-r', el).onclick = () => onRight && onRight(close);
   return el;
 }
-const srcBadge = f => f.src === 'ia' ? '<span class="badge ia">IA · estimado</span>' : f.src === 'off' ? '<span class="badge off">OFF</span>' : f.src === 'mio' ? '<span class="badge mio">Mío</span>' : f.src === 'receta' ? '<span class="badge rc">Receta</span>' : '<span class="badge">Ref.</span>';
+const srcBadge = f => f.src === 'claude' ? '<span class="badge cl">Claude</span>' : f.src === 'ia' ? '<span class="badge ia">IA · estimado</span>' : f.src === 'off' ? '<span class="badge off">OFF</span>' : f.src === 'mio' ? '<span class="badge mio">Mío</span>' : f.src === 'receta' ? '<span class="badge rc">Receta</span>' : '<span class="badge">Ref.</span>';
 
 /* ---------- navegación ---------- */
 let view = 'diario';
@@ -1445,13 +1445,57 @@ function bindChat() {
   });
 }
 
+/* ---------- BUZÓN: lo que Claude apunta desde la conversación ---------- */
+// inbox.json vive junto a la app (mismo sitio de GitHub Pages). Cada elemento tiene un id único y se importa una sola vez.
+let inboxBusy = false;
+async function pullInbox() {
+  if (inboxBusy || !navigator.onLine) return;
+  inboxBusy = true;
+  try {
+    const r = await fetch('inbox.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    const done = new Set(S.inboxDone || []);
+    const added = [];
+    for (const it of (j && j.items) || []) {
+      if (!it || !it.id || done.has(it.id)) continue;
+      done.add(it.id);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(it.d || '') || it.d > today()) continue;
+      if (it.type === 'op') {
+        const op = { act: it.act, d: it.d, m: it.m || null };
+        ['k', 'p', 'c', 'f'].forEach(x => { if (typeof it[x] === 'number') op[x] = it[x]; });
+        if (['sumar', 'restar', 'fijar'].includes(op.act) && applyOp(op)) added.push({ d: it.d, t: (op.act === 'fijar' ? 'corrección' : op.act === 'restar' ? 'resta' : 'macros') });
+        continue;
+      }
+      const g = +it.g, k = +it.k;
+      if (!(g > 0) || !(k >= 0) || !it.n) continue;
+      const food = { key: 'cl:' + norm(it.n).replace(/[^a-z0-9]+/g, '-'), n: String(it.n), b: String(it.b || ''), k, p: +it.p || 0, c: +it.c || 0, f: +it.f || 0, u: [], src: 'claude' };
+      const unit = it.unit && it.qty > 0 ? String(it.unit) : 'g', qty = unit === 'g' ? g : +it.qty;
+      if (unit !== 'g') food.u = [[unit, g / qty]];
+      addEntry(it.d, MEAL[it.m] && it.m !== 'ajuste' ? it.m : 'snacks', food, g, unit, qty);
+      added.push({ d: it.d, t: food.n, k: g * k / 100 });
+    }
+    S.inboxDone = [...done].slice(-800);
+    save();
+    if (added.length) {
+      const kc = added.reduce((s2, a) => s2 + (a.k || 0), 0);
+      chatPush({ role: 'b', text: `Claude ha apuntado desde la conversación: ${added.map(a => a.t).join(', ')}${kc ? ' (' + n0(kc) + ' kcal)' : ''}. ${remainingLine()}` });
+      if (!$('.sheet')) render();
+      toast(`Claude ha añadido ${added.length} ${added.length === 1 ? 'registro' : 'registros'}`);
+    }
+  } catch (e) { /* sin conexión o buzón vacío */ }
+  finally { inboxBusy = false; }
+}
+
 /* ---------- arranque ---------- */
 load();
 bindDiary(); bindChat(); bindMeals(); bindProgress(); bindSettings();
 $$('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
 let lastToday = today();
-document.addEventListener('visibilitychange', () => { if (document.hidden || today() === lastToday) return; if (curDay === lastToday) curDay = today(); lastToday = today(); if (!$('.sheet')) render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) pullInbox(); if (document.hidden || today() === lastToday) return; if (curDay === lastToday) curDay = today(); lastToday = today(); if (!$('.sheet')) render(); });
 render();
+pullInbox();
+window.addEventListener('online', pullInbox);
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* nada */ }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }

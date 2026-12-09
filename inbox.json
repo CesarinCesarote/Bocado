@@ -175,6 +175,30 @@
    "c": 32.1,
    "f": 14,
    "b": "Lidl"
+  },
+  {
+   "id": "20261209-1717-1",
+   "d": "2026-12-08",
+   "m": "snacks",
+   "n": "Turrón de tarta de queso (José Andrés)",
+   "b": "Vicens",
+   "g": 25,
+   "k": 459,
+   "p": 6,
+   "c": 48,
+   "f": 27
+  },
+  {
+   "id": "20261209-1717-2",
+   "d": "2026-12-08",
+   "m": "snacks",
+   "n": "Turrón de chocolate, kikos y trufa de lima (Albert Adrià)",
+   "b": "Vicens",
+   "g": 19,
+   "k": 544,
+   "p": 7,
+   "c": 48,
+   "f": 36
   }
  ]
 }

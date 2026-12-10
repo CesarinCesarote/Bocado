@@ -6,7 +6,7 @@ Diario personal de calorías y macros. Web app instalable (PWA) para iPhone: áb
 - Base de referencia de alimentos básicos (USDA FoodData Central / BEDCA)
 - Objetivos con Mifflin-St Jeor (definición, mantenimiento, volumen) o fijados a mano
 - Chat para registrar comidas describiéndolas (modo básico sin conexión o IA con tu clave de Anthropic)
-- Buzón (inbox.json): Claude puede apuntar comidas desde la conversación y la app las importa al abrirse
+- Buzón cifrado (inbox.json, AES-256-GCM): Claude puede apuntar comidas desde la conversación y la app las importa al abrirse con la contraseña guardada en el dispositivo (tools/buzon.mjs)
 - Recetas, favoritos, recientes, peso, medidas y mantenimiento real estimado
 - Funciona sin conexión; los datos se guardan solo en el dispositivo (exportables)
 

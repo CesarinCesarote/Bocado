@@ -988,6 +988,10 @@ function renderSettings() {
     <p class="hint" style="margin:0 0 12px">Sin IA, el chat entiende frases sencillas con tus alimentos («2 huevos y 80 g de avena»). Con IA entiende cualquier descripción («un bocadillo de tortilla y una caña»). Usa tu propia clave de la API de Anthropic (se crea en console.anthropic.com y se paga por uso; con el modelo pequeño que uso cada mensaje cuesta muy poco). La clave se guarda solo en este iPhone y no va en las copias de seguridad.</p>
     ${getKey() ? `<p style="margin:0 0 12px;font-size:15px">Activada · clave ${esc(getKey().slice(0, 10))}…${esc(getKey().slice(-4))}</p><button class="btn sec" id="aiTest">Probar la IA</button><button class="btn danger" id="aiDel">Quitar clave</button>` : `<div class="srch" style="margin:0"><input id="aiKey" type="password" autocomplete="off" placeholder="sk-ant-…" aria-label="Clave de la API de Anthropic"><button class="btn sml" id="aiSave">Guardar</button></div>`}
   </div>
+  <div class="card set"><h3>Buzón de Claude</h3>
+    <p class="hint" style="margin:0 0 12px">Lo que Claude apunta desde la conversación llega cifrado. Pon aquí la contraseña del buzón una sola vez; se guarda solo en este iPhone.</p>
+    ${getInboxPw() ? `<p style="margin:0 0 12px;font-size:15px">Contraseña guardada ✓</p><button class="btn sec" id="ibCheck">Comprobar el buzón ahora</button><button class="btn danger" id="ibDel">Quitar contraseña</button>` : `<div class="srch" style="margin:0"><input id="ibPw" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="Contraseña del buzón" aria-label="Contraseña del buzón"><button class="btn sml" id="ibSave">Guardar</button></div>`}
+  </div>
   <div class="card set"><h3>Tus datos</h3>
     <p class="hint" style="margin:0 0 12px">Todo se guarda solo en este iPhone. ${S.lastBackup ? 'Última copia: ' + esc(dLabel(S.lastBackup.slice(0, 10))) + '.' : 'Aún no has hecho ninguna copia.'} Guárdala en Archivos o iCloud de vez en cuando.</p>
     <button class="btn sec" id="xJson">Exportar copia de seguridad</button>
@@ -1009,6 +1013,14 @@ function bindSettings() {
       const name = `bocado-copia-${today()}.json`;
       if (await shareFile(name, JSON.stringify(S), 'application/json')) { S.lastBackup = new Date().toISOString(); save(); renderSettings(); }
     }
+    else if (b.id === 'ibSave') {
+      const pw = $('#ibPw').value.trim();
+      if (pw.length < 8) { toast('La contraseña es demasiado corta'); return; }
+      try { localStorage.setItem(INBOXPW, pw); } catch (err) { toast('No se pudo guardar'); return; }
+      S.inboxWarned = false; save(); renderSettings(); toast('Contraseña guardada'); pullInbox();
+    }
+    else if (b.id === 'ibCheck') { pullInbox(); toast('Comprobando el buzón…'); }
+    else if (b.id === 'ibDel') { if (await ask('Quitar contraseña', 'Dejarás de recibir lo que apunta Claude hasta que la vuelvas a poner.', 'Quitar', true)) { try { localStorage.removeItem(INBOXPW); } catch (err) { /* nada */ } renderSettings(); } }
     else if (b.id === 'aiSave') {
       const k = $('#aiKey').value.trim();
       if (!/^sk-ant-/.test(k)) { toast('La clave debe empezar por sk-ant-'); return; }
@@ -1448,13 +1460,29 @@ function bindChat() {
 /* ---------- BUZÓN: lo que Claude apunta desde la conversación ---------- */
 // inbox.json vive junto a la app (mismo sitio de GitHub Pages). Cada elemento tiene un id único y se importa una sola vez.
 let inboxBusy = false;
+const INBOXPW = 'bocado.inboxpw';
+const getInboxPw = () => { try { return localStorage.getItem(INBOXPW) || ''; } catch (e) { return ''; } };
+const b64d = s2 => Uint8Array.from(atob(s2), ch => ch.charCodeAt(0));
+// AES-256-GCM con clave derivada por PBKDF2-SHA256 (iteraciones en enc.it)
+async function decryptInbox(enc, pw) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64d(enc.salt), iterations: enc.it || 210000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(enc.iv) }, key, b64d(enc.ct));
+  return JSON.parse(new TextDecoder().decode(pt));
+}
 async function pullInbox() {
   if (inboxBusy || !navigator.onLine) return;
   inboxBusy = true;
   try {
     const r = await fetch('inbox.json?t=' + Date.now(), { cache: 'no-store' });
     if (!r.ok) return;
-    const j = await r.json();
+    let j = await r.json();
+    if (j && j.enc) {
+      const pw = getInboxPw();
+      if (!pw) { if (!S.inboxWarned) { S.inboxWarned = true; save(); toast('Pon la contraseña del buzón en Ajustes para recibir lo que apunta Claude'); } return; }
+      try { j = await decryptInbox(j.enc, pw); }
+      catch (err) { toast('La contraseña del buzón no es correcta (Ajustes)'); return; }
+    }
     const done = new Set(S.inboxDone || []);
     const added = [];
     for (const it of (j && j.items) || []) {

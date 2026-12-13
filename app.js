@@ -97,7 +97,7 @@ function stampTarget(d) { const o = S.days[d]; if (!o) return; if (d >= today() 
 /* ---------- alimentos ---------- */
 const BASE = (window.BOCADO_FOODS || []).map(a => ({ key: 'b:' + a[0], n: a[0], b: '', k: a[1], p: a[2], c: a[3], f: a[4], u: a[5] || [], src: 'base' }));
 const BASE_MAP = new Map(BASE.map(f => [f.key, f]));
-const snap = f => ({ key: f.key, n: f.n, b: f.b || '', k: +f.k || 0, p: +f.p || 0, c: +f.c || 0, f: +f.f || 0, u: f.u || [], src: f.src, bc: f.bc || '', inc: !!f.inc });
+const snap = f => ({ key: f.key, n: f.n, b: f.b || '', k: +f.k || 0, p: +f.p || 0, c: +f.c || 0, f: +f.f || 0, u: f.u || [], src: f.src, bc: f.bc || '', inc: !!f.inc, fix: f.fix || null });
 function recipeFood(r) {
   let g = 0, K = 0, P = 0, C = 0, F = 0;
   for (const it of r.items) { g += it.g; K += it.g * it.k / 100; P += it.g * it.p / 100; C += it.g * it.c / 100; F += it.g * it.f / 100; }
@@ -149,6 +149,35 @@ function localSearch(q, noRecipes) {
   return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 40).map(x => x[2]);
 }
 
+/* ---------- control de calidad de los datos ---------- */
+// Ningún alimento puede pasar de ~900 kcal/100 g (grasa pura). Si las kcal no cuadran con los macros,
+// lo normal es que alguien haya puesto kJ en el campo de kcal.
+function checkEnergy(k, P, C, F, fib, kj) {
+  const ok = [P, C, F].every(x => x != null && isFinite(x) && x >= 0) && P + C + F <= 105;
+  const est = ok ? 4 * P + 4 * C + 9 * F + 2 * (fib || 0) : null;
+  const near = (a, b) => b > 0 && Math.abs(a - b) / b < 0.25;
+  if (k != null && k <= 900 && (!est || est < 30 || (k / est <= 1.6 && k / est >= 0.6))) return { k, fix: null };
+  if (kj != null && est && near(kj / 4.184, est)) return { k: kj / 4.184, fix: 'kj' };
+  if (k != null && est && near(k / 4.184, est)) return { k: k / 4.184, fix: 'kj' };
+  if (est && est > 0) return { k: est, fix: 'macros' };
+  return { k, fix: 'dudoso' };
+}
+const fixNote = f => f.fix === 'kj' ? 'Las kcal de este producto en Open Food Facts estaban en kJ; las he corregido.' : f.fix === 'macros' ? 'Las kcal de este producto en Open Food Facts no cuadraban con sus macros; uso las calculadas con los macros.' : f.fix === 'dudoso' ? 'Los datos de este producto parecen erróneos: compruébalos con la etiqueta y usa «Corregir valores».' : '';
+// repara productos y registros guardados antes de este control
+function repairStored() {
+  let nf = 0, ne = 0;
+  const fixFood = f => { if (!f || f.src !== 'off') return; const r = checkEnergy(+f.k, +f.p, +f.c, +f.f, f.mi && f.mi.fib, null); if (r.fix && r.fix !== 'dudoso' && Math.abs(r.k - f.k) > 1) { f.k = r.k; f.fix = r.fix; nf++; } };
+  Object.values(S.off || {}).forEach(fixFood);
+  (S.recents || []).forEach(r => fixFood(r.food));
+  (S.favs || []).forEach(fixFood);
+  Object.values(S.days || {}).forEach(o => (o.e || []).forEach(e => {
+    if (e.src === 'macro' || !(e.k > 900)) return;
+    const r = checkEnergy(+e.k, +e.p, +e.c, +e.f, null, null);
+    if (r.fix && r.fix !== 'dudoso') { e.k = r.k; ne++; }
+  }));
+  if (nf || ne) { save(); setTimeout(() => toast(`He corregido ${nf + ne} dato${nf + ne === 1 ? '' : 's'} con kcal imposibles`), 1200); }
+}
+
 /* ---------- Open Food Facts ---------- */
 function offFood(p, code) {
   const n = p.nutriments || {};
@@ -157,6 +186,8 @@ function offFood(p, code) {
   if (k == null) { const kj = v(n['energy-kj_100g']) ?? v(n['energy_100g']); if (kj != null) k = kj / 4.184; }
   if (k == null) return null;
   const P = v(n.proteins_100g), C = v(n.carbohydrates_100g), F = v(n.fat_100g);
+  const chk = checkEnergy(k, P, C, F, v(n.fiber_100g), v(n['energy-kj_100g']) ?? v(n['energy_100g']));
+  k = chk.k;
   const u = [];
   const sq = v(p.serving_quantity);
   if (sq > 0 && sq < 3000) u.push(['ración', sq]);
@@ -164,7 +195,7 @@ function offFood(p, code) {
   if (pq > 0 && pq < 5000 && pq !== sq) u.push(['envase', pq]);
   return {
     key: 'o:' + code, bc: String(code), n: String(p.product_name_es || p.product_name || ('Producto ' + code)).trim(),
-    b: String(p.brands || '').split(',')[0].trim(), k, p: P ?? 0, c: C ?? 0, f: F ?? 0, u, src: 'off', inc: P == null || C == null || F == null
+    b: String(p.brands || '').split(',')[0].trim(), k, p: P ?? 0, c: C ?? 0, f: F ?? 0, u, src: 'off', fix: chk.fix, inc: P == null || C == null || F == null || chk.fix === 'dudoso'
   };
 }
 const OFF_FIELDS = 'code,product_name,product_name_es,brands,nutriments,serving_quantity,product_quantity';
@@ -432,7 +463,7 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
   const row = (f, i, quick) => {
     const lu = lastUse(f.key);
     const portion = lu ? (lu.unit !== 'g' ? `${n1(lu.qty)} ${lu.unit}` : `${n0(lu.qty)} g`) : '';
-    return `<div class="fr"><button class="it grow" data-i="${i}"><div class="grow"><div class="nm">${esc(f.n)}</div><div class="sub">${srcBadge(f)} ${f.b ? esc(f.b) + ' · ' : ''}${n0(f.k)} kcal/100 g${portion ? ' · última: ' + esc(portion) : ''}${f.inc ? ' <span class="badge warn">incompleto</span>' : ''}</div></div></button>${quick && lu ? `<button class="qa" data-q="${i}" aria-label="Añadir ${esc(f.n)} con la última cantidad">${IC.plus}</button>` : ''}</div>`;
+    return `<div class="fr"><button class="it grow" data-i="${i}"><div class="grow"><div class="nm">${esc(f.n)}</div><div class="sub">${srcBadge(f)} ${f.b ? esc(f.b) + ' · ' : ''}${n0(f.k)} kcal/100 g${portion ? ' · última: ' + esc(portion) : ''}${f.fix === 'kj' || f.fix === 'macros' ? ' <span class="badge warn">kcal corregidas</span>' : f.inc ? ' <span class="badge warn">revisar</span>' : ''}</div></div></button>${quick && lu ? `<button class="qa" data-q="${i}" aria-label="Añadir ${esc(f.n)} con la última cantidad">${IC.plus}</button>` : ''}</div>`;
   };
   const listHTML = (arr, quick, start = 0) => arr.map((f, i) => row(f, i + start, quick)).join('');
   function drawTab() {
@@ -524,6 +555,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
       <div class="qchips" id="qCh"></div>
       ${diary ? `<label class="lbl">Comida</label><div class="seg sm" id="qM">${MEALS.map(([k, l]) => `<button data-m="${k}" class="${k === meal ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
       <p class="per">Por 100 g: ${n0(food.k)} kcal · P ${n1(food.p)} · C ${n1(food.c)} · G ${n1(food.f)}</p>
+      ${food.fix ? `<p class="hint w">${fixNote(food)}</p>` : ''}
       <div class="qrow"><button class="btn sec" id="qFav">${isFav(food.key) ? IC.starOn + ' Favorito' : IC.star + ' Favorito'}</button>${canFix ? `<button class="btn sec" id="qFix">${food.src === 'mio' ? 'Editar valores' : 'Corregir valores'}</button>` : ''}</div>
       <button class="btn" id="qOk">${entry ? 'Guardar cambios' : diary ? 'Añadir a ' + MEAL[meal] : mode === 'pick' ? 'Usar esta cantidad' : 'Añadir ingrediente'}</button>
       ${entry ? '<button class="btn danger" id="qDel">Eliminar</button>' : ''}`
@@ -634,6 +666,7 @@ function openFoodForm({ food = null, prefill = {}, onSaved } = {}) {
     const rac = num($('#fRac', el).value);
     if (basis === 'rac' && !(rac > 0)) { toast('Indica cuántos gramos tiene la ración'); return; }
     const m = basis === 'rac' ? 100 / rac : 1;
+    if (kRaw * m > 900) { toast(`Eso serían ${n0(kRaw * m)} kcal por 100 g, imposible: revisa si son kJ o si es por ración`); return; }
     const u = (food && food.u ? food.u.filter(x => x[0] !== 'ración') : []);
     if (rac > 0) u.unshift(['ración', rac]);
     const obj = { key: editing ? food.key : 'm:' + uid(), n, b: $('#fB', el).value.trim(), bc: $('#fBc', el).value.replace(/\D/g, ''), k: kRaw * m, p: val('#fP') * m, c: val('#fC') * m, f: val('#fF') * m, u, src: 'mio' };
@@ -1319,7 +1352,8 @@ En "respuesta" escribe una frase corta en español; no repitas la lista de alime
     let f = it.id >= 0 && cands[it.id] ? cands[it.id] : null;
     if (!f) {
       if (!(it.kcal_100g >= 0)) continue;
-      f = { key: 'ia:' + norm(it.nombre).replace(/[^a-z0-9]+/g, '-'), n: it.nombre, b: '', k: +it.kcal_100g, p: +it.prot_100g || 0, c: +it.carb_100g || 0, f: +it.grasa_100g || 0, u: [], src: 'ia' };
+      const ck = checkEnergy(+it.kcal_100g, +it.prot_100g || 0, +it.carb_100g || 0, +it.grasa_100g || 0, 0, null);
+      f = { key: 'ia:' + norm(it.nombre).replace(/[^a-z0-9]+/g, '-'), n: it.nombre, b: '', k: ck.k, p: +it.prot_100g || 0, c: +it.carb_100g || 0, f: +it.grasa_100g || 0, u: [], src: 'ia' };
     }
     const m = MEAL[it.comida] ? it.comida : autoMeal();
     items.push({ food: snap(f), g, unit: 'g', qty: g, m, est: !it.seguro || f.src === 'ia', said: it.cantidad || '' });
@@ -1542,6 +1576,7 @@ async function pullInbox() {
 
 /* ---------- arranque ---------- */
 load();
+repairStored();
 bindDiary(); bindChat(); bindMeals(); bindProgress(); bindSettings();
 $$('.tabbar button').forEach(b => b.addEventListener('click', () => show(b.dataset.v)));
 let lastToday = today();

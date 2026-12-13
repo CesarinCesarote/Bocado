@@ -127,6 +127,9 @@ function pushRecent(food, unit, qty) {
   if (S.recents.length > 60) S.recents.length = 60;
 }
 const lastUse = key => S.recents.find(r => r.key === key);
+// unidades del alimento con los pesos que haya guardado el usuario («mi plátano pesa 135 g»)
+const unitsOf = food => (food.u || []).map(([l, g]) => [l, (S.unitW && S.unitW[food.key] && S.unitW[food.key][l]) || g]);
+function setUnitW(key, label, g) { S.unitW = S.unitW || {}; (S.unitW[key] = S.unitW[key] || {})[label] = g; save(); }
 function localSearch(q, noRecipes) {
   const words = norm(q).split(/\s+/).filter(Boolean);
   if (!words.length) return [];
@@ -482,7 +485,7 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
     else if (b.dataset.q != null) {
       const f = cur[+b.dataset.q], lu = lastUse(f.key);
       if (!lu) return;
-      const ug = lu.unit === 'g' ? 1 : ((f.u || []).find(u => u[0] === lu.unit) || [0, 1])[1];
+      const ug = lu.unit === 'g' ? 1 : (unitsOf(f).find(u => u[0] === lu.unit) || [0, 1])[1];
       if (diary) { addEntry(date, meal, f, lu.qty * ug, lu.unit, lu.qty); added++; toast(`${f.n} · ${n0(lu.qty * ug * f.k / 100)} kcal en ${MEAL[meal]}`); }
       else { el._close(); onPick && onPick({ food: f, g: lu.qty * ug, unit: lu.unit, qty: lu.qty }); }
     }
@@ -498,7 +501,7 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
 
 /* ---------- CANTIDAD ---------- */
 function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry = null, init = null, onDone }) {
-  const units = [['g', 1], ...(food.u || [])];
+  const units = [['g', 1], ...unitsOf(food)];
   const lu = lastUse(food.key);
   let unit, qty;
   if (init) { unit = init.unit; qty = init.qty; }
@@ -516,6 +519,8 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
       <div class="qbig"><b id="qK">0</b><span class="mut">kcal</span></div>
       <div class="pills"><div class="pill"><span>Proteína</span><b id="qP" style="color:var(--P)">0</b> g</div><div class="pill"><span>Carbohidratos</span><b id="qC" style="color:var(--C)">0</b> g</div><div class="pill"><span>Grasa</span><b id="qF" style="color:var(--F)">0</b> g</div></div>
       <div class="qin"><input id="qQ" inputmode="decimal" value="${inv(qty)}" aria-label="Cantidad"><select id="qU" aria-label="Unidad">${units.map(([l, g]) => `<option value="${esc(l)}"${l === unit ? ' selected' : ''}>${l === 'g' ? 'gramos' : esc(l) + ' (' + n0(g) + ' g)'}</option>`).join('')}</select></div>
+      <div class="wrow"><label for="qG">o pon el peso exacto:</label><input id="qG" inputmode="decimal" aria-label="Peso en gramos"><span class="mut">g</span></div>
+      <button class="lnk b" id="qUW" hidden style="padding:6px 0;text-align:left"></button>
       <div class="qchips" id="qCh"></div>
       ${diary ? `<label class="lbl">Comida</label><div class="seg sm" id="qM">${MEALS.map(([k, l]) => `<button data-m="${k}" class="${k === meal ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
       <p class="per">Por 100 g: ${n0(food.k)} kcal · P ${n1(food.p)} · C ${n1(food.c)} · G ${n1(food.f)}</p>
@@ -524,8 +529,10 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
       ${entry ? '<button class="btn danger" id="qDel">Eliminar</button>' : ''}`
   });
   const grams = () => { const q = num($('#qQ', el).value); const u = units.find(x => x[0] === $('#qU', el).value) || units[0]; return isFinite(q) && q > 0 ? q * u[1] : 0; };
+  let prevU = null, prevQ = null;
   function upd() {
     const g = grams();
+    if (document.activeElement !== $('#qG', el)) $('#qG', el).value = g ? inv(Math.round(g * 10) / 10) : '';
     $('#qK', el).textContent = n0(g * food.k / 100);
     $('#qP', el).textContent = n1(g * food.p / 100);
     $('#qC', el).textContent = n1(g * food.c / 100);
@@ -564,7 +571,25 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
       toast('Eliminado', 'Deshacer', () => { o.e.splice(idx, 0, entry); save(); render(); });
     }
   });
-  $('#qQ', el).addEventListener('input', upd);
+  $('#qQ', el).addEventListener('input', () => { prevU = null; $('#qUW', el).hidden = true; upd(); });
+  $('#qG', el).addEventListener('focus', e => e.target.select());
+  $('#qG', el).addEventListener('input', e => {
+    const g = num(e.target.value), sel = $('#qU', el);
+    if (sel.value !== 'g') { prevU = sel.value; prevQ = num($('#qQ', el).value) || 1; sel.value = 'g'; }
+    $('#qQ', el).value = isFinite(g) && g > 0 ? inv(g) : '';
+    const b = $('#qUW', el);
+    if (prevU && g > 0) { b.hidden = false; b.textContent = `Guardar ${inv(Math.round(g / prevQ))} g como peso de 1 ${prevU}`; }
+    else b.hidden = true;
+    upd();
+  });
+  $('#qUW', el).addEventListener('click', () => {
+    const g = num($('#qG', el).value); if (!(g > 0) || !prevU) return;
+    const per = Math.round(g / prevQ);
+    setUnitW(food.key, prevU, per);
+    const u = units.find(x => x[0] === prevU); if (u) u[1] = per;
+    const opt = [...$('#qU', el).options].find(o => o.value === prevU); if (opt) opt.textContent = `${prevU} (${per} g)`;
+    $('#qUW', el).hidden = true; toast(`Guardado: 1 ${prevU} = ${per} g`); prevU = null;
+  });
   $('#qQ', el).addEventListener('focus', e => e.target.select());
   $('#qU', el).addEventListener('change', e => {
     const g = grams.call(null);
@@ -1126,7 +1151,7 @@ function matchFood(name) {
 }
 function unitGrams(food, label) {
   if (!label) return null;
-  const u = (food.u || []).find(x => norm(x[0]).startsWith(norm(label)));
+  const u = unitsOf(food).find(x => norm(x[0]).startsWith(norm(label)));
   return u ? u : null;
 }
 const NW = { cero: 0, uno: 1, una: 1, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, once: 11, doce: 12, trece: 13, catorce: 14, quince: 15, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19, veinte: 20, veintiuno: 21, veintiun: 21, veintidos: 22, veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27, veintiocho: 28, veintinueve: 29, treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, setenta: 70, ochenta: 80, noventa: 90, cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500, seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700, ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900, mil: 1000 };
@@ -1232,7 +1257,7 @@ function localParse(text) {
     const f = r.food;
     let unit = 'g', q = grams, g = grams, est = false;
     if (g == null) {
-      const u = unitGrams(f, unitW) || (qty != null && !unitW && f.u && f.u.length ? f.u[0] : null);
+      const u = unitGrams(f, unitW) || (qty != null && !unitW && f.u && f.u.length ? unitsOf(f)[0] : null);
       if (u) { unit = u[0]; q = qty != null ? qty : 1; g = q * u[1]; }
       else {
         const lu = lastUse(f.key);

@@ -1049,9 +1049,10 @@ function renderSettings() {
     ${m.on ? `<div class="grid4"><div><label class="lbl" for="mk">kcal</label><input id="mk" data-m="k" inputmode="numeric" value="${inv(m.k)}"></div><div><label class="lbl" for="mp">Prot. g</label><input id="mp" data-m="p" inputmode="numeric" value="${inv(m.p)}"></div><div><label class="lbl" for="mc">Carb. g</label><input id="mc" data-m="c" inputmode="numeric" value="${inv(m.c)}"></div><div><label class="lbl" for="mf">Grasa g</label><input id="mf" data-m="f" inputmode="numeric" value="${inv(m.f)}"></div></div>
       <p class="hint${Math.abs(sumM - m.k) > m.k * 0.05 ? ' w' : ''}" id="mHint">Tus macros suman ${n0(sumM)} kcal.</p><button class="btn sec" id="mCopy" style="margin-top:12px">Partir de los calculados</button>` : '<p class="hint" style="margin-top:0">Actívalo si prefieres poner tú las cifras. Mientras esté activo, cambiar el peso o la fase no las modifica.</p>'}
   </div>
-  <div class="card set"><h3>Chat con IA (opcional)</h3>
-    <p class="hint" style="margin:0 0 12px">Sin IA, el chat entiende frases sencillas con tus alimentos («2 huevos y 80 g de avena»). Con IA entiende cualquier descripción («un bocadillo de tortilla y una caña») y reconoce fotos de tus platos. Usa tu propia clave de la API de Anthropic (se crea en console.anthropic.com y se paga por uso; con el modelo pequeño que uso cada mensaje cuesta muy poco). La clave se guarda solo en este iPhone y no va en las copias de seguridad.</p>
-    ${getKey() ? `<p style="margin:0 0 12px;font-size:15px">Activada · clave ${esc(getKey().slice(0, 10))}…${esc(getKey().slice(-4))}</p><button class="btn sec" id="aiTest">Probar la IA</button><button class="btn danger" id="aiDel">Quitar clave</button>` : `<div class="srch" style="margin:0"><input id="aiKey" type="password" autocomplete="off" placeholder="sk-ant-…" aria-label="Clave de la API de Anthropic"><button class="btn sml" id="aiSave">Guardar</button></div>`}
+  <div class="card set"><h3>Chat y fotos con IA (opcional)</h3>
+    <p class="hint" style="margin:0 0 12px">Sin IA, el chat entiende frases sencillas con tus alimentos («2 huevos y 80 g de avena»). Con IA entiende cualquier descripción y reconoce fotos de tus platos. Vale una clave de <b>Google Gemini</b> (empieza por «AIza», de aistudio.google.com; con Google AI Pro se paga con tus créditos mensuales de Google Cloud) o de <b>Anthropic</b> (empieza por «sk-ant-»). Las claves se guardan solo en este iPhone y no van en las copias de seguridad.</p>
+    ${getKey() ? `<p style="margin:0 0 12px;font-size:15px">Activada · ${aiProv() === 'gemini' ? 'Google Gemini' + (lsGet(GEMMODEL) ? ' (' + esc(lsGet(GEMMODEL)) + ')' : '') : 'Anthropic Claude'} · clave ${esc(getKey().slice(0, 6))}…${esc(getKey().slice(-4))}</p>${lsGet(GEMKEY) && lsGet(AIKEY) ? `<div class="seg" style="margin-bottom:10px">${[['gemini', 'Usar Gemini'], ['anthropic', 'Usar Claude']].map(([k, l]) => `<button data-prov="${k}" class="${aiProv() === k ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}<button class="btn sec" id="aiTest">Probar la IA</button><button class="btn sec" id="aiAdd">Añadir otra clave</button><button class="btn danger" id="aiDel">Quitar clave</button>` : ''}
+    <div class="srch" id="aiForm" style="margin:${getKey() ? '12px' : '0'} 0 0"${getKey() ? ' hidden' : ''}><input id="aiKey" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="AIza… o sk-ant-…" aria-label="Clave de IA"><button class="btn sml" id="aiSave">Guardar</button></div>
   </div>
   <div class="card set"><h3>Buzón de Claude</h3>
     <p class="hint" style="margin:0 0 12px">Lo que Claude apunta desde la conversación llega cifrado. Pon aquí la contraseña del buzón una sola vez; se guarda solo en este iPhone.</p>
@@ -1087,16 +1088,23 @@ function bindSettings() {
     else if (b.id === 'ibCheck') { pullInbox(); toast('Comprobando el buzón…'); }
     else if (b.id === 'ibDel') { if (await ask('Quitar contraseña', 'Dejarás de recibir lo que apunta Claude hasta que la vuelvas a poner.', 'Quitar', true)) { try { localStorage.removeItem(INBOXPW); } catch (err) { /* nada */ } renderSettings(); } }
     else if (b.id === 'aiSave') {
-      const k = $('#aiKey').value.trim();
-      if (!/^sk-ant-/.test(k)) { toast('La clave debe empezar por sk-ant-'); return; }
-      try { localStorage.setItem(AIKEY, k); } catch (err) { toast('No se pudo guardar la clave'); return; }
-      renderSettings(); toast('IA activada');
+      const k = $('#aiKey').value.trim(), kind = keyKind(k);
+      if (!kind) { toast('No reconozco la clave: las de Gemini empiezan por AIza y las de Anthropic por sk-ant-'); return; }
+      if (!lsSet(kind === 'gemini' ? GEMKEY : AIKEY, k)) { toast('No se pudo guardar la clave'); return; }
+      lsSet(AIPROV, kind); if (kind === 'gemini') lsSet(GEMMODEL, '');
+      renderSettings(); toast(kind === 'gemini' ? 'IA activada con Google Gemini' : 'IA activada con Claude');
     }
-    else if (b.id === 'aiDel') { if (await ask('Quitar clave', 'El chat volverá al modo básico.', 'Quitar', true)) { try { localStorage.removeItem(AIKEY); } catch (err) { /* nada */ } renderSettings(); } }
+    else if (b.id === 'aiAdd') { $('#aiForm').hidden = false; $('#aiKey').focus(); }
+    else if (b.dataset.prov) { lsSet(AIPROV, b.dataset.prov); renderSettings(); }
+    else if (b.id === 'aiDel') {
+      if (!await ask('Quitar clave', 'Se borra la clave de ' + (aiProv() === 'gemini' ? 'Gemini' : 'Anthropic') + ' de este iPhone.', 'Quitar', true)) return;
+      if (aiProv() === 'gemini') { lsSet(GEMKEY, ''); lsSet(GEMMODEL, ''); } else lsSet(AIKEY, '');
+      lsSet(AIPROV, lsGet(GEMKEY) ? 'gemini' : lsGet(AIKEY) ? 'anthropic' : ''); renderSettings();
+    }
     else if (b.id === 'aiTest') {
       b.textContent = 'Probando…';
       try { const r = await aiParse('un plátano'); b.textContent = 'Probar la IA'; toast(r.items.length ? 'La IA funciona: ' + r.items[0].food.n + ', ' + n0(r.items[0].g) + ' g' : 'La IA responde'); }
-      catch (err) { b.textContent = 'Probar la IA'; toast(err.status === 401 ? 'Clave no válida' : 'Error: ' + err.message); }
+      catch (err) { b.textContent = 'Probar la IA'; toast(err.status === 401 || err.status === 403 ? 'Clave no válida o sin permiso: ' + err.message : 'Error: ' + err.message); }
     }
     else if (b.id === 'xCsv') shareFile(`bocado-diario-${today()}.csv`, toCSV(), 'text/csv');
     else if (b.id === 'xDel') {
@@ -1155,7 +1163,77 @@ function toCSV() {
 const AIKEY = 'bocado.aikey';
 const AIMODEL = 'claude-haiku-5-5';
 const AIMODEL_VISION = 'claude-sonnet-5-5'; // más preciso para reconocer platos en fotos
-const getKey = () => { try { return localStorage.getItem(AIKEY) || ''; } catch (e) { return ''; } };
+const GEMKEY = AIKEY + '.gemini', AIPROV = AIKEY + '.prov', GEMMODEL = AIKEY + '.gmodel';
+const lsGet = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+const lsSet = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); return true; } catch (e) { return false; } };
+// proveedor activo: 'gemini' (Google, créditos de Google AI Pro) o 'anthropic'
+const aiProv = () => lsGet(AIPROV) || (lsGet(GEMKEY) ? 'gemini' : 'anthropic');
+const getKey = () => aiProv() === 'gemini' ? lsGet(GEMKEY) : lsGet(AIKEY);
+const keyKind = k => /^sk-ant-/.test(k) ? 'anthropic' : /^AIza[0-9A-Za-z_-]{20,}$/.test(k) ? 'gemini' : null;
+async function geminiModel(key) {
+  let m = lsGet(GEMMODEL);
+  if (m) return m;
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', { headers: { 'x-goog-api-key': key } });
+    const j = await r.json();
+    const ver = n => { const mm = n.match(/gemini-(\d+(?:\.\d+)?)/); return mm ? parseFloat(mm[1]) : 0; };
+    const c = (j.models || []).filter(x => (x.supportedGenerationMethods || []).includes('generateContent')).map(x => x.name.replace('models/', ''))
+      .filter(n => /^gemini-.*flash/.test(n) && !/(lite|image|tts|live|audio|thinking|exp|8b|embed|native|robotics|computer)/.test(n));
+    c.sort((a, b) => ver(b) - ver(a) || (a.includes('preview') - b.includes('preview')) || a.length - b.length);
+    m = c[0] || 'gemini-flash-latest';
+  } catch (e) { m = 'gemini-flash-latest'; }
+  lsSet(GEMMODEL, m);
+  return m;
+}
+// JSON Schema -> esquema de Gemini (tipos en mayúsculas)
+const toGemSchema = sc => {
+  if (Array.isArray(sc)) return sc.map(toGemSchema);
+  if (!sc || typeof sc !== 'object') return sc;
+  const o = {};
+  for (const [k, v] of Object.entries(sc)) {
+    if (k === 'type') o.type = String(v).toUpperCase();
+    else if (k === 'properties') { o.properties = {}; for (const [pk, pv] of Object.entries(v)) o.properties[pk] = toGemSchema(pv); }
+    else if (k === 'items') o.items = toGemSchema(v);
+    else o[k] = v;
+  }
+  return o;
+};
+// llama a la IA activa y devuelve los argumentos de la herramienta «registrar»
+async function callAI(system, tool, text, img) {
+  const prompt = text || 'Registra la comida de la foto.';
+  if (aiProv() === 'gemini') {
+    const key = lsGet(GEMKEY);
+    const go = async model => {
+      const body = {
+        systemInstruction: { parts: [{ text: system }] },
+        contents: [{ role: 'user', parts: img ? [{ inlineData: { mimeType: 'image/jpeg', data: img } }, { text: prompt }] : [{ text: prompt }] }],
+        tools: [{ functionDeclarations: [{ name: tool.name, description: tool.description, parameters: toGemSchema(tool.input_schema) }] }],
+        toolConfig: { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: [tool.name] } },
+        generationConfig: { temperature: 0.2 }
+      };
+      const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': key }, body: JSON.stringify(body) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) { const msg = (j.error && j.error.message) || ('HTTP ' + r.status); const e = new Error(msg); e.status = /api key/i.test(msg) ? 401 : r.status; throw e; }
+      const parts = (((j.candidates || [])[0] || {}).content || {}).parts || [];
+      const fc = parts.find(x => x.functionCall);
+      if (!fc) throw new Error('Respuesta vacía');
+      return fc.functionCall.args || {};
+    };
+    const model = await geminiModel(key);
+    try { return await go(model); }
+    catch (e) { if (e.status === 404 && model !== 'gemini-flash-latest') { lsSet(GEMMODEL, 'gemini-flash-latest'); return go('gemini-flash-latest'); } throw e; }
+  }
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-api-key': lsGet(AIKEY), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+    body: JSON.stringify({ model: img ? AIMODEL_VISION : AIMODEL, max_tokens: 1500, system, tools: [tool], tool_choice: { type: 'tool', name: tool.name }, messages: [{ role: 'user', content: img ? [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img } }, { type: 'text', text: prompt }] : text }] })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error((j.error && j.error.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
+  const tu = (j.content || []).find(c => c.type === 'tool_use');
+  if (!tu) throw new Error('Respuesta vacía');
+  return tu.input || {};
+}
 const NUMW = { un: 1, una: 1, uno: 1, medio: 0.5, media: 0.5, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, doce: 12 };
 const STOP = new Set(['de', 'del', 'el', 'la', 'los', 'las', 'con', 'a', 'al', 'en', 'mi', 'un', 'una', 'unos', 'unas', 'poco', 'pocos', 'algo', 'tipo', 'para']);
 const MEALW = [['desayun', 'desayuno'], ['almuerz', 'snacks'], ['almorz', 'snacks'], ['almorc', 'snacks'], ['comida', 'comida'], ['comido', 'comida'], ['comer', 'comida'], ['merienda', 'merienda'], ['merend', 'merienda'], ['cena', 'cena'], ['cene', 'cena'], ['cenad', 'cena'], ['cenar', 'cena'], ['snack', 'snacks'], ['picote', 'snacks'], ['picad', 'snacks'], ['entreno', 'snacks']];
@@ -1345,16 +1423,7 @@ En "respuesta" escribe una frase corta en español; no repitas la lista de alime
       }
     }
   };
-  const r = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-api-key': getKey(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: img ? AIMODEL_VISION : AIMODEL, max_tokens: 1500, system, tools: [tool], tool_choice: { type: 'tool', name: 'registrar' }, messages: [{ role: 'user', content: img ? [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img } }, { type: 'text', text: text || 'Registra la comida de la foto.' }] : text }] })
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) { const e = new Error((j.error && j.error.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
-  const tu = (j.content || []).find(c => c.type === 'tool_use');
-  if (!tu) throw new Error('Respuesta vacía');
-  const inp = tu.input || {};
+  const inp = await callAI(system, tool, text, img);
   const items = [];
   for (const it of inp.items || []) {
     const g = +it.gramos; if (!(g > 0)) continue;

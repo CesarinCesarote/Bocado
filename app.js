@@ -24,6 +24,7 @@ const IC = {
   star: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
   starOn: '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z"/></svg>',
   send: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l1.5-2.5h7L17 8h3v11H4z"/><circle cx="12" cy="13.5" r="3.5"/></svg>',
   mic: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>',
   stop: '<svg viewBox="0 0 24 24" fill="currentColor"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg>',
   x: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>'
@@ -456,7 +457,7 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
     onRight: c => c(), onClose: () => { if (offCtl) offCtl.abort(); clearTimeout(offT); if (diary) renderDiary(); },
     body: `${diary ? `<div class="seg sm" id="pMeal">${MEALS.map(([k, l]) => `<button data-m="${k}" class="${k === meal ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
       <div class="srch"><input type="search" id="pq" placeholder="Buscar alimento o marca" autocomplete="off" autocorrect="off" enterkeyhint="search" aria-label="Buscar alimento"><button class="ib scan" id="pScan" aria-label="Escanear código de barras">${IC.barcode}</button></div>
-      <div class="chips" id="pChips">${[['rec', 'Recientes'], ['fav', 'Favoritos'], ['mine', 'Mis alimentos'], ...(mode !== 'recipe' ? [['rcp', 'Recetas']] : []), ['base', 'Básicos']].map(([k, l]) => `<button class="chip" data-t="${k}">${l}</button>`).join('')}<button class="chip add" id="pManual">+ Manual</button></div>
+      <div class="chips" id="pChips">${[['rec', 'Recientes'], ['fav', 'Favoritos'], ['mine', 'Mis alimentos'], ...(mode !== 'recipe' ? [['rcp', 'Recetas']] : []), ['base', 'Básicos']].map(([k, l]) => `<button class="chip" data-t="${k}">${l}</button>`).join('')}${diary ? '<label class="chip add" id="pPhotoL">Foto del plato<input type="file" accept="image/*" id="pPhoto" hidden></label>' : ''}<button class="chip add" id="pManual">+ Manual</button></div>
       <div id="pRes"></div>`
   });
   const res = $('#pRes', el);
@@ -525,6 +526,12 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
     else if (b.id === 'pManual') openFoodForm({ onSaved: choose });
   });
   $('#pq', el).addEventListener('input', onQuery);
+  if (diary) $('#pPhoto', el).addEventListener('change', e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    if (!getKey()) { toast('Para reconocer fotos hace falta activar la IA en Ajustes'); return; }
+    el._close(); show('chat');
+    sendPhoto(f, `Es mi ${MEAL[meal].toLowerCase()}${date !== today() ? ' del ' + date : ''}.`);
+  });
   $('#pq', el).addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
   drawTab();
   return el;
@@ -1043,7 +1050,7 @@ function renderSettings() {
       <p class="hint${Math.abs(sumM - m.k) > m.k * 0.05 ? ' w' : ''}" id="mHint">Tus macros suman ${n0(sumM)} kcal.</p><button class="btn sec" id="mCopy" style="margin-top:12px">Partir de los calculados</button>` : '<p class="hint" style="margin-top:0">Actívalo si prefieres poner tú las cifras. Mientras esté activo, cambiar el peso o la fase no las modifica.</p>'}
   </div>
   <div class="card set"><h3>Chat con IA (opcional)</h3>
-    <p class="hint" style="margin:0 0 12px">Sin IA, el chat entiende frases sencillas con tus alimentos («2 huevos y 80 g de avena»). Con IA entiende cualquier descripción («un bocadillo de tortilla y una caña»). Usa tu propia clave de la API de Anthropic (se crea en console.anthropic.com y se paga por uso; con el modelo pequeño que uso cada mensaje cuesta muy poco). La clave se guarda solo en este iPhone y no va en las copias de seguridad.</p>
+    <p class="hint" style="margin:0 0 12px">Sin IA, el chat entiende frases sencillas con tus alimentos («2 huevos y 80 g de avena»). Con IA entiende cualquier descripción («un bocadillo de tortilla y una caña») y reconoce fotos de tus platos. Usa tu propia clave de la API de Anthropic (se crea en console.anthropic.com y se paga por uso; con el modelo pequeño que uso cada mensaje cuesta muy poco). La clave se guarda solo en este iPhone y no va en las copias de seguridad.</p>
     ${getKey() ? `<p style="margin:0 0 12px;font-size:15px">Activada · clave ${esc(getKey().slice(0, 10))}…${esc(getKey().slice(-4))}</p><button class="btn sec" id="aiTest">Probar la IA</button><button class="btn danger" id="aiDel">Quitar clave</button>` : `<div class="srch" style="margin:0"><input id="aiKey" type="password" autocomplete="off" placeholder="sk-ant-…" aria-label="Clave de la API de Anthropic"><button class="btn sml" id="aiSave">Guardar</button></div>`}
   </div>
   <div class="card set"><h3>Buzón de Claude</h3>
@@ -1147,6 +1154,7 @@ function toCSV() {
 /* ---------- CHAT ---------- */
 const AIKEY = 'bocado.aikey';
 const AIMODEL = 'claude-haiku-5-5';
+const AIMODEL_VISION = 'claude-sonnet-5-5'; // más preciso para reconocer platos en fotos
 const getKey = () => { try { return localStorage.getItem(AIKEY) || ''; } catch (e) { return ''; } };
 const NUMW = { un: 1, una: 1, uno: 1, medio: 0.5, media: 0.5, dos: 2, tres: 3, cuatro: 4, cinco: 5, seis: 6, siete: 7, ocho: 8, nueve: 9, diez: 10, doce: 12 };
 const STOP = new Set(['de', 'del', 'el', 'la', 'los', 'las', 'con', 'a', 'al', 'en', 'mi', 'un', 'una', 'unos', 'unas', 'poco', 'pocos', 'algo', 'tipo', 'para']);
@@ -1302,13 +1310,14 @@ function localParse(text) {
   }
   return { items, missing, date: ayer ? addD(today(), -1) : today(), meal };
 }
-async function aiParse(text) {
+async function aiParse(text, img) {
   const cands = foodPool().slice(0, 220);
   const list = cands.map((f, i) => `${i}|${f.n}${f.b ? ' (' + f.b + ')' : ''}|${Math.round(f.k)}/${n1(f.p)}/${n1(f.c)}/${n1(f.f)}${f.u && f.u.length ? '|' + f.u.map(u => u[0] + '=' + Math.round(u[1]) + 'g').join(',') : ''}`).join('\n');
   const T = sumE((S.days[today()] || { e: [] }).e), G = targets();
   const now = new Date();
   const system = `Eres el asistente de registro de comidas de Bocado, una app de calorías en español de España. Hoy es ${today()} y son las ${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}.
 Tu tarea: convertir lo que el usuario describe en alimentos con gramos y comida del día, y llamar SIEMPRE a la herramienta "registrar".
+${img ? `El usuario ha enviado una FOTO de su comida. Identifica cada alimento visible y estima su peso en gramos usando referencias de tamaño (un plato llano mide unos 26 cm, uno de postre 20 cm; cubiertos, vasos, manos). Cuenta también lo que no se ve pero casi seguro lleva (aceite de cocinar o aliño de una ensalada, salsas visibles) como elementos aparte. Marca seguro=false en todo lo estimado a ojo. Si el texto del usuario da detalles (pesos, ingredientes, qué comida es), tienen prioridad sobre lo que ves. Si la foto no muestra comida, deja items vacío y dilo en "respuesta".` : ''}
 Comidas posibles: desayuno, comida, merienda, cena, snacks. "Almuerzo" o "almorzar" = snacks (el usuario es de Valencia: es el de media mañana). Si no dice la comida, deduce por la hora.
 Alimentos conocidos del usuario (id|nombre|kcal/prot/carb/grasa por 100 g|unidades):
 ${list}
@@ -1339,7 +1348,7 @@ En "respuesta" escribe una frase corta en español; no repitas la lista de alime
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': getKey(), 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-    body: JSON.stringify({ model: AIMODEL, max_tokens: 1500, system, tools: [tool], tool_choice: { type: 'tool', name: 'registrar' }, messages: [{ role: 'user', content: text }] })
+    body: JSON.stringify({ model: img ? AIMODEL_VISION : AIMODEL, max_tokens: 1500, system, tools: [tool], tool_choice: { type: 'tool', name: 'registrar' }, messages: [{ role: 'user', content: img ? [{ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img } }, { type: 'text', text: text || 'Registra la comida de la foto.' }] : text }] })
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) { const e = new Error((j.error && j.error.message) || ('HTTP ' + r.status)); e.status = r.status; throw e; }
@@ -1369,6 +1378,21 @@ En "respuesta" escribe una frase corta en español; no repitas la lista de alime
 function chatPush(msg) { S.chat.push(Object.assign({ id: uid(), t: Date.now() }, msg)); if (S.chat.length > 80) S.chat.splice(0, S.chat.length - 80); save(); }
 function remainingLine() { const T = sumE((S.days[today()] || { e: [] }).e), G = targets(), r = G.k - T.k; return r >= 0 ? `Te quedan ${n0(r)} kcal hoy (P ${n0(Math.max(0, G.p - T.p))} g por cubrir).` : `Hoy vas ${n0(-r)} kcal por encima del objetivo.`; }
 let chatBusy = false;
+// lee una foto (también HEIC en iPhone), la reduce y devuelve { data (base64 JPEG), thumb (data URI pequeño) }
+async function readPhoto(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = url; });
+    const draw = (max, q) => { const sc = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight)); const c = document.createElement('canvas'); c.width = Math.round(img.naturalWidth * sc); c.height = Math.round(img.naturalHeight * sc); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', q); };
+    return { data: draw(1280, 0.82).split(',')[1], thumb: draw(220, 0.6) };
+  } finally { URL.revokeObjectURL(url); }
+}
+async function sendPhoto(file, hint) {
+  if (!file) return;
+  if (!getKey()) { toast('Para reconocer fotos hace falta activar la IA en Ajustes'); return; }
+  try { const ph = await readPhoto(file); const ta = $('#chIn'); const extra = ta ? ta.value.trim() : ''; if (ta) { ta.value = ''; grow(ta); } await sendChat([hint, extra].filter(Boolean).join(' '), ph); }
+  catch (e) { toast('No he podido leer la foto'); }
+}
 /* voz a texto (reconocimiento de voz del sistema, en español) */
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null, recOn = false, recBase = '';
@@ -1404,16 +1428,22 @@ function toggleRec() {
   try { rec.start(); setMic(true); if (navigator.vibrate) navigator.vibrate(15); }
   catch (err) { setMic(false); toast('No se pudo empezar a grabar'); }
 }
-async function sendChat(text) {
-  text = text.trim(); if (!text || chatBusy) return;
-  chatPush({ role: 'u', text });
+async function sendChat(text, photo) {
+  text = (text || '').trim(); if ((!text && !photo) || chatBusy) return;
+  if (photo && !getKey()) { toast('Para reconocer fotos hace falta activar la IA en Ajustes'); return; }
+  chatPush({ role: 'u', text, thumb: photo ? photo.thumb : null });
   chatBusy = true; renderChat();
   let res = null, note = '';
   if (getKey()) {
-    try { res = await aiParse(text); }
+    try { res = await aiParse(text, photo ? photo.data : null); }
     catch (e) {
       note = e.status === 401 ? 'La clave de la IA no es válida; he usado el modo básico.' : e.status ? `La IA ha dado un error (${e.message}); he usado el modo básico.` : 'Sin conexión con la IA; he usado el modo básico.';
     }
+  }
+  if (!res && photo) {
+    chatBusy = false;
+    chatPush({ role: 'b', text: note.replace('; he usado el modo básico', '') + ' No he podido analizar la foto. Prueba otra vez con conexión o descríbemelo con texto.' });
+    renderChat(); return;
   }
   if (!res) {
     const mo = parseMacroMsg(text);
@@ -1459,13 +1489,13 @@ function propCard(msg) {
 function renderChat() {
   const v = $('#v-chat');
   let h = `<div class="ch-top"><h1>Chat</h1>${S.chat.length ? '<button class="lnk" id="chClear">Borrar</button>' : ''}</div><div class="msgs">`;
-  if (!S.chat.length) h += `<div class="msg b"><div class="bub">Cuéntame qué has comido y lo apunto. Por ejemplo:<br>«2 huevos y 80 g de avena de desayuno»<br>«150 g de pechuga a la plancha con 200 g de arroz cocido en la comida»<br>«ayer cené un yogur y un plátano»<br>«30 g de proteína y 50 de carbos en la cena»<br>«hoy en realidad llevo 140 g de proteína»<br><br>${getKey() ? 'La IA está activada: puedes describirlo como quieras.' : 'Ahora entiendo frases sencillas con tus alimentos. Si activas la IA en Ajustes, entenderé cualquier descripción.'} Pulsa el botón del micrófono para decírmelo hablando.</div></div>`;
+  if (!S.chat.length) h += `<div class="msg b"><div class="bub">Cuéntame qué has comido y lo apunto. Por ejemplo:<br>«2 huevos y 80 g de avena de desayuno»<br>«150 g de pechuga a la plancha con 200 g de arroz cocido en la comida»<br>«ayer cené un yogur y un plátano»<br>«30 g de proteína y 50 de carbos en la cena»<br>«hoy en realidad llevo 140 g de proteína»<br><br>${getKey() ? 'La IA está activada: puedes describirlo como quieras.' : 'Ahora entiendo frases sencillas con tus alimentos. Si activas la IA en Ajustes, entenderé cualquier descripción.'} Pulsa el botón del micrófono para decírmelo hablando, o el de la cámara para mandarme una foto del plato (necesita la IA activada).</div></div>`;
   S.chat.forEach(m => {
-    if (m.role === 'u') h += `<div class="msg u"><div class="bub">${esc(m.text)}</div></div>`;
+    if (m.role === 'u') h += `<div class="msg u">${m.thumb && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(m.thumb) ? `<img class="cthumb" src="${m.thumb}" alt="Foto de la comida">` : ''}${m.text ? `<div class="bub">${esc(m.text)}</div>` : ''}</div>`;
     else h += `<div class="msg b">${m.text ? `<div class="bub">${esc(m.text)}</div>` : ''}${m.prop ? propCard(m) : ''}</div>`;
   });
   if (chatBusy) h += '<div class="msg b"><div class="bub typing"><i></i><i></i><i></i></div></div>';
-  h += `</div><form class="composer" id="chForm"><button type="button" class="mic${recOn ? ' on' : ''}" id="chMic" aria-label="${recOn ? 'Parar grabación' : 'Grabar audio'}">${recOn ? IC.stop : IC.mic}</button><textarea id="chIn" rows="1" placeholder="${recOn ? 'Te escucho…' : '¿Qué has comido?'}" enterkeyhint="send" aria-label="Describe tu comida"></textarea><button class="send" aria-label="Enviar">${IC.send}</button></form>`;
+  h += `</div><form class="composer" id="chForm"><label class="mic cam" aria-label="Foto de la comida">${IC.camera}<input type="file" accept="image/*" id="chPhoto" hidden></label><button type="button" class="mic${recOn ? ' on' : ''}" id="chMic" aria-label="${recOn ? 'Parar grabación' : 'Grabar audio'}">${recOn ? IC.stop : IC.mic}</button><textarea id="chIn" rows="1" placeholder="${recOn ? 'Te escucho…' : '¿Qué has comido?'}" enterkeyhint="send" aria-label="Describe tu comida"></textarea><button class="send" aria-label="Enviar">${IC.send}</button></form>`;
   const prev = $('#chIn', v), draft = prev ? prev.value : '', had = prev && document.activeElement === prev;
   v.innerHTML = h;
   const ta = $('#chIn', v); ta.value = draft; grow(ta); if (had) ta.focus();
@@ -1485,6 +1515,7 @@ function bindChat() {
   const v = $('#v-chat');
   v.addEventListener('submit', e => { e.preventDefault(); if (recOn && rec) rec.stop(); const ta = $('#chIn', v); const t = ta.value; ta.value = ''; grow(ta); sendChat(t); });
   v.addEventListener('input', e => { if (e.target.id === 'chIn') grow(e.target); });
+  v.addEventListener('change', e => { if (e.target.id === 'chPhoto') { const f = e.target.files[0]; e.target.value = ''; sendPhoto(f); } });
   v.addEventListener('keydown', e => { if (e.target.id === 'chIn' && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); v.querySelector('#chForm').requestSubmit(); } });
   v.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;

@@ -54,7 +54,7 @@ const DEF = () => ({
   profile: { sex: 'm', age: 18, height: 167, activity: 1.55, phase: 'cut', adjCut: -15, adjBulk: 10, protKg: 2, fatPct: 25 },
   phaseSet: false,
   manual: { on: false, k: 2000, p: 120, c: 240, f: 60 },
-  weights: [], measures: [], days: {}, foods: [], off: {}, recents: [], favs: [], recipes: [], chat: [], inboxDone: [], lastBackup: null
+  weights: [], measures: [], days: {}, foods: [], off: {}, recents: [], favs: [], recipes: [], chat: [], inboxDone: [], learn: null, lastCheck: null, lastBackup: null
 });
 let S;
 function load() {
@@ -87,9 +87,14 @@ function macrosFor(k) {
   const C = Math.max(0, (k - P * 4 - F * 9) / 4);
   return { k: Math.round(k), p: Math.round(P), c: Math.round(C), f: Math.round(F) };
 }
+// Gasto: fórmula × actividad hasta que la revisión semanal aprende el factor real (S.learn.pal = gasto / metabolismo basal)
+const formulaTDEE = () => bmr() * S.profile.activity;
+const curTDEE = () => S.learn ? bmr() * S.learn.pal : formulaTDEE();
+// con gasto aprendido, el objetivo nunca baja del metabolismo basal
+const goalFor = (tdee, learned) => { const k = tdee * (1 + phaseAdj() / 100); return learned ? Math.max(k, bmr()) : k; };
 function calcTargets() {
-  const tdee = bmr() * S.profile.activity;
-  return Object.assign(macrosFor(tdee * (1 + phaseAdj() / 100)), { tdee: Math.round(tdee), bmr: Math.round(bmr()) });
+  const tdee = curTDEE();
+  return Object.assign(macrosFor(goalFor(tdee, !!S.learn)), { tdee: Math.round(tdee), bmr: Math.round(bmr()) });
 }
 const targets = () => S.manual.on ? { k: S.manual.k, p: S.manual.p, c: S.manual.c, f: S.manual.f } : calcTargets();
 const dayTarget = d => d >= today() ? targets() : (S.days[d] && S.days[d].t) || targets();
@@ -325,6 +330,7 @@ function renderDiary() {
   if (!S.phaseSet) h += `<div class="card onb"><h3>¿En qué fase estás ahora?</h3><p class="mut">Con esto ajusto tus calorías objetivo. Puedes cambiarlo cuando quieras en Ajustes.</p><div class="seg" id="onb"><button data-p="cut">Definición</button><button data-p="mant">Mantenimiento</button><button data-p="bulk">Volumen</button></div></div>`;
   h += `<div class="card sum"><div class="ringw"><svg viewBox="0 0 120 120" class="ring" aria-hidden="true"><circle cx="60" cy="60" r="52" class="rt"/><circle cx="60" cy="60" r="52" class="rv${rem < 0 ? ' over' : ''}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}" transform="rotate(-90 60 60)"/></svg><div class="ringc"><b>${n0(Math.abs(rem))}</b><span>${rem >= 0 ? 'kcal restantes' : 'kcal de más'}</span></div></div>
     <div class="sumr"><div><span class="mut">Consumidas</span><b>${n0(T.k)}</b></div><div><span class="mut">Objetivo</span><b>${n0(G.k)}</b></div></div>${macroBars(T, G)}</div>`;
+  if (d === today()) { const ad = adaptiveTDEE(); if (checkDue(ad)) h += checkCard(ad); }
   for (const [m, lab] of MEALS) {
     const me = es.filter(e => e.m === m), t = sumE(me);
     h += `<div class="card meal"><div class="mh"><h3>${lab}</h3><span class="mut">${me.length ? n0(t.k) + ' kcal' : ''}</span><button class="ib sm" data-more="${m}" aria-label="Opciones de ${lab}">${IC.more}</button><button class="ib add" data-add="${m}" aria-label="Añadir a ${lab}">${IC.plus}</button></div>`;
@@ -333,6 +339,10 @@ function renderDiary() {
   }
   const aj = es.filter(e => e.m === 'ajuste');
   if (aj.length) { const t = sumE(aj); h += `<div class="card meal"><div class="mh"><h3>Ajustes</h3><span class="mut">${(t.k > 0 ? '+' : '') + n0(t.k)} kcal</span></div><div class="list">${aj.map(entryRow).join('')}</div></div>`; }
+  if (d < today() && es.length) {
+    const full = dayFull(d);
+    h += `<div class="card"><label class="lbl" style="margin-top:0">¿Apuntaste todo lo que comiste este día?</label><div class="seg"><button data-full="1" class="${full ? 'on' : ''}">Sí, completo</button><button data-full="0" class="${full ? '' : 'on'}">No, falta algo</button></div><p class="hint">Los días incompletos no cuentan para calcular tu gasto.</p></div>`;
+  }
   h += `<div class="card"><label class="lbl" for="note" style="margin-top:0">Notas del día</label><textarea id="note" rows="3" placeholder="Entreno, hambre, cómo te has sentido…">${esc(o ? o.note : '')}</textarea></div>`;
   $('#v-diario').innerHTML = h;
 }
@@ -349,6 +359,8 @@ function bindDiary() {
     else if (t.dataset.add) openPicker({ meal: t.dataset.add, date: curDay });
     else if (t.dataset.more) mealMenu(t.dataset.more);
     else if (t.dataset.e) editEntry(curDay, t.dataset.e);
+    else if (t.dataset.ck) checkAction(t);
+    else if (t.dataset.full) { dayObj(curDay, true).full = t.dataset.full === '1'; save(); renderDiary(); }
   });
   v.addEventListener('input', e => {
     if (e.target.id !== 'note') return;
@@ -878,14 +890,69 @@ function rangeDays() {
   for (let i = 0; i < pRange; i++) { const d = addD(from, i), o = S.days[d], es = o ? o.e : []; out.push(Object.assign({ d, has: es.length > 0, G: dayTarget(d) }, sumE(es))); }
   return { from, t, days: out };
 }
+/* ---------- REVISIÓN SEMANAL ---------- */
+// ¿cuenta el día como registrado entero? Lo que diga el usuario manda; si no ha dicho nada, muy por debajo del basal = incompleto
+function dayFull(d) {
+  const o = S.days[d];
+  if (!o || !o.e.length) return false;
+  if (o.full === true || o.full === false) return o.full;
+  return sumE(o.e).k >= 0.6 * bmr();
+}
+const CK = { days: 10, weights: 4, span: 12 };
 function adaptiveTDEE() {
-  const t = today(), from = addD(t, -27);
-  const logged = []; for (let i = 0; i < 28; i++) { const d = addD(from, i); const o = S.days[d]; if (d < t && o && o.e.length) logged.push(sumE(o.e).k); }
+  const t = today(), from = addD(t, -28);
   const W = sortedW().filter(w => w.d >= from && w.d <= t);
-  if (logged.length < 14 || W.length < 3 || (dms(W[W.length - 1].d) - dms(W[0].d)) / 864e5 < 10) return { ok: false, logged: logged.length, nw: W.length };
-  const slope = regress(W.map(w => ({ x: dms(w.d), y: w.kg })));
-  const avg = logged.reduce((a, b) => a + b, 0) / logged.length;
-  return { ok: true, est: Math.round(avg - slope * 7700), avg, slope, logged: logged.length };
+  const w0 = W.length ? W[0].d : t, w1 = W.length ? W[W.length - 1].d : t, span = Math.round((dms(w1) - dms(w0)) / 864e5);
+  // las calorías se promedian en el mismo tramo que cubren los pesajes
+  const logged = []; let skipped = 0;
+  for (let d = w0; d < t && d <= w1; d = addD(d, 1)) {
+    const o = S.days[d]; if (!o || !o.e.length) continue;
+    if (dayFull(d)) logged.push(sumE(o.e).k); else skipped++;
+  }
+  const base = { logged: logged.length, nw: W.length, span, skipped, lastW: W.length ? w1 : null };
+  if (logged.length < CK.days || W.length < CK.weights || span < CK.span) return Object.assign({ ok: false }, base);
+  const pts = W.map(w => ({ x: dms(w.d), y: w.kg })), slope = regress(pts);
+  const n = pts.length, mx = pts.reduce((q, z) => q + z.x, 0) / n / 864e5, my = pts.reduce((q, z) => q + z.y, 0) / n;
+  let ss = 0, sxx = 0; pts.forEach(z => { const dx = z.x / 864e5 - mx; sxx += dx * dx; ss += (z.y - my - slope * dx) ** 2; });
+  const sd = Math.max(0.4, Math.sqrt(ss / Math.max(1, n - 2)));       // ruido diario del peso (agua, sal…)
+  const avg = logged.reduce((q, z) => q + z, 0) / logged.length;
+  const sdIn = Math.sqrt(logged.reduce((q, z) => q + (z - avg) ** 2, 0) / Math.max(1, logged.length - 1));
+  const raw = avg - slope * 7700;                                     // 1 kg ≈ 7700 kcal
+  const se = Math.hypot(sd / Math.sqrt(sxx) * 7700, sdIn / Math.sqrt(logged.length));
+  // mezcla con la fórmula: cuantos más datos y menos ruido, más pesa lo medido
+  const prior = formulaTDEE(), P = 300, w = P * P / (P * P + se * se);
+  let est = w * raw + (1 - w) * prior;
+  const cur = curTDEE(), capped = Math.abs(est - cur) > 200;
+  if (capped) est = cur + Math.sign(est - cur) * 200;                 // como mucho 200 kcal por semana
+  est = Math.min(2.4, Math.max(1.1, est / bmr())) * bmr();
+  return Object.assign({ ok: true, est: Math.round(est), raw: Math.round(raw), avg, slope, trust: w, capped, low: raw < prior * 0.8 }, base);
+}
+const nextCheck = () => S.lastCheck ? addD(S.lastCheck, 7) : today();
+const checkDue = ad => ad.ok && nextCheck() <= today() && ad.lastW >= addD(today(), -7);
+function checkCard(ad) {
+  const now = targets(), k = goalFor(ad.est, true), nw = macrosFor(k), sg = x => (x > 0 ? '+' : x < 0 ? '−' : '') + n0(Math.abs(x));
+  const kgw = ad.slope * 7, dir = Math.abs(kgw) < 0.05 ? 'tu peso se mantiene' : `tu peso ${kgw > 0 ? 'sube' : 'baja'} ${n1(Math.abs(kgw))} kg por semana`;
+  const row = (l, a, b, u) => `<tr><td>${l}</td><td><span class="mut" style="font-weight:400">${n0(a)} →</span> ${n0(b)} ${u}</td></tr>`;
+  return `<div class="card ck"><h3>Revisión semanal</h3>
+    <p class="mut" style="margin:6px 0 10px;font-size:15px">Comes unas ${n0(ad.avg)} kcal al día y ${dir}. Calculo que gastas unas <b style="color:var(--ink)">${n0(ad.est)} kcal</b> al día${Math.abs(ad.est - curTDEE()) >= 10 ? ` (${sg(ad.est - curTDEE())} respecto a lo que usaba)` : ''}.</p>
+    <table class="tbl">${row('Objetivo', now.k, nw.k, 'kcal')}${row('Proteína', now.p, nw.p, 'g')}${row('Carbohidratos', now.c, nw.c, 'g')}${row('Grasa', now.f, nw.f, 'g')}</table>
+    <p class="hint">Con ${ad.logged} días completos y ${ad.nw} pesajes${ad.skipped ? `; ${ad.skipped === 1 ? '1 día incompleto no cuenta' : ad.skipped + ' días incompletos no cuentan'}` : ''}.${ad.capped ? ' Limito el cambio a 200 kcal por semana.' : ''}${S.manual.on ? ' Sustituirá los objetivos que fijaste a mano.' : ''}</p>
+    ${ad.low ? '<p class="hint w">El gasto sale bastante bajo. Suele pasar cuando falta comida por apuntar: revisa los días antes de aplicarlo.</p>' : ''}
+    <div class="qrow" style="margin-bottom:0"><button class="btn sec" data-ck="no">Ahora no</button><button class="btn" data-ck="yes">Aplicar</button></div></div>`;
+}
+function checkAction(b) {
+  if (b.dataset.ck === 'reset') {
+    S.learn = null; stampTarget(today()); save(); render(); toast('Vuelvo a la fórmula: ' + n0(targets().k) + ' kcal'); return;
+  }
+  const before = JSON.stringify([S.learn, S.lastCheck, S.manual]);
+  if (b.dataset.ck === 'yes') {
+    const ad = adaptiveTDEE(); if (!ad.ok) return;
+    S.learn = { pal: ad.est / bmr(), d: today() }; S.manual.on = false;
+  }
+  S.lastCheck = today(); stampTarget(today()); save(); render();
+  toast(b.dataset.ck === 'yes' ? 'Nuevo objetivo: ' + n0(targets().k) + ' kcal' : 'Te lo vuelvo a proponer en una semana', 'Deshacer', () => {
+    [S.learn, S.lastCheck, S.manual] = JSON.parse(before); stampTarget(today()); save(); render();
+  });
 }
 function bodyFat() {
   const p = S.profile, ms = [...S.measures].sort((a, b) => a.d < b.d ? 1 : -1);
@@ -915,9 +982,16 @@ function renderProgress() {
     <div class="srch" style="margin-top:14px"><input id="wKg" inputmode="decimal" placeholder="Peso (kg)" aria-label="Peso en kg"><input id="wD" type="date" value="${t}" max="${t}" aria-label="Fecha" style="max-width:160px"><button class="btn sml" id="wAdd">Guardar</button></div>
     ${W.length ? `<div class="list wl">${W.slice(-5).reverse().map(w => `<div class="it"><span class="grow">${esc(dLabel(w.d))}</span><b>${n1(w.kg)} kg</b><button class="ib xb" data-dw="${w.d}" aria-label="Borrar pesaje">${IC.x}</button></div>`).join('')}</div>` : ''}
     <p class="hint">Pésate en las mismas condiciones (por la mañana, en ayunas). La media de 7 días es lo que cuenta, no el número de un día.</p></div>`;
-  h += `<div class="card"><div class="ch-h"><h3>Mantenimiento real</h3></div>${ad.ok
-    ? `<div class="kpis" style="grid-template-columns:1fr 1fr"><div class="kpi"><span>Estimado con tus datos</span><b>${n0(ad.est)}<small> kcal</small></b></div><div class="kpi"><span>Fórmula (Mifflin-St Jeor)</span><b>${n0(calcTargets().tdee)}<small> kcal</small></b></div></div><p class="hint" style="margin-top:0">Calculado con ${ad.logged} días registrados y la tendencia de tu peso de las últimas 4 semanas. Solo es fiable si registras todo lo que comes.</p><button class="btn sec" id="adApply">Usar como mi mantenimiento</button>`
-    : `<p class="mut" style="font-size:15px;margin:0">Con 14 días registrados y al menos 3 pesajes en 4 semanas calcularé tu mantenimiento real a partir de lo que comes y cómo cambia tu peso. Ahora: ${ad.logged} días y ${ad.nw} pesajes.</p>`}</div>`;
+  if (checkDue(ad)) h += checkCard(ad);
+  else {
+    const miss = [];
+    if (ad.logged < CK.days) miss.push(`${CK.days - ad.logged} día${CK.days - ad.logged === 1 ? '' : 's'} más con todo apuntado`);
+    if (ad.nw < CK.weights) miss.push(`${CK.weights - ad.nw} pesaje${CK.weights - ad.nw === 1 ? '' : 's'} más`);
+    if (!miss.length && ad.span < CK.span) miss.push(`que pasen ${CK.span - ad.span} días más entre el primer pesaje y el último`);
+    h += `<div class="card"><h3 style="font-size:17px;margin-bottom:10px">Revisión semanal</h3>
+      <div class="kpis" style="grid-template-columns:1fr 1fr"><div class="kpi"><span>Tu gasto diario</span><b>${n0(curTDEE())}<small> kcal</small></b></div><div class="kpi"><span>Calculado con</span><b style="font-size:17px">${S.learn ? 'tus datos' : 'la fórmula'}</b></div></div>
+      <p class="hint" style="margin-top:0">${!ad.ok ? 'Para calcular tu gasto real me falta: ' + miss.join(' y ') + '.' : nextCheck() > today() ? 'Próxima revisión: ' + dLabel(nextCheck()).toLowerCase() + '. Mientras tanto, sigue pesándote.' : 'Pésate para hacer la revisión: tu último pesaje es de hace más de una semana.'}${ad.skipped ? ` Hay ${ad.skipped === 1 ? '1 día incompleto que no cuenta' : ad.skipped + ' días incompletos que no cuentan'}; puedes cambiarlo en ese día del diario.` : ''}</p></div>`;
+  }
   const Ms = [...S.measures].sort((a, b) => a.d < b.d ? -1 : 1);
   const mpts = Ms.filter(m => m[pMeas] > 0);
   h += `<div class="card"><div class="ch-h"><h3>Medidas</h3><button class="lnk b" id="mAdd">+ Registrar</button></div>
@@ -985,12 +1059,7 @@ function bindProgress() {
       if (!await ask('Borrar pesaje', dLabel(b.dataset.dw) + ': este registro se eliminará.', 'Borrar', true)) return;
       S.weights = S.weights.filter(w => w.d !== b.dataset.dw); save(); renderProgress();
     }
-    else if (b.id === 'adApply') {
-      const ad = adaptiveTDEE(); if (!ad.ok) return;
-      const m = macrosFor(ad.est * (1 + phaseAdj() / 100));
-      if (!await ask('Ajustar objetivos', `Tu objetivo pasará a ${n0(m.k)} kcal (mantenimiento ${n0(ad.est)} ${phaseAdj() ? (phaseAdj() > 0 ? '+' : '') + phaseAdj() + ' %' : ''}). Lo verás como objetivo fijado a mano en Ajustes.`, 'Aplicar')) return;
-      S.manual = { on: true, k: m.k, p: m.p, c: m.c, f: m.f }; stampTarget(today()); save(); toast('Objetivo: ' + n0(m.k) + ' kcal'); renderProgress();
-    }
+    else if (b.dataset.ck) checkAction(b);
     else if (b.id === 'mAdd') openMeasures();
   });
 }
@@ -1043,7 +1112,8 @@ function renderSettings() {
     <p class="hint">Los carbohidratos se calculan con lo que queda. La grasa nunca baja de 0,6 g por kg.</p>
   </div>
   <div class="card set"><h3>Objetivo calculado</h3>
-    <table class="tbl"><tr><td>Metabolismo basal</td><td>${n0(c.bmr)} kcal</td></tr><tr><td>Gasto diario (× ${String(p.activity).replace('.', ',')})</td><td>${n0(c.tdee)} kcal</td></tr><tr><td>Objetivo${phaseAdj() ? ' (' + (phaseAdj() > 0 ? '+' : '') + phaseAdj() + ' %)' : ''}</td><td style="color:var(--acc)">${n0(c.k)} kcal</td></tr><tr><td>Proteína</td><td>${n0(c.p)} g</td></tr><tr><td>Carbohidratos</td><td>${n0(c.c)} g</td></tr><tr><td>Grasa</td><td>${n0(c.f)} g</td></tr></table>
+    <table class="tbl"><tr><td>Metabolismo basal</td><td>${n0(c.bmr)} kcal</td></tr><tr><td>${S.learn ? 'Gasto diario (medido con tus datos)' : `Gasto diario (× ${String(p.activity).replace('.', ',')})`}</td><td>${n0(c.tdee)} kcal</td></tr><tr><td>Objetivo${phaseAdj() ? ' (' + (phaseAdj() > 0 ? '+' : '') + phaseAdj() + ' %)' : ''}</td><td style="color:var(--acc)">${n0(c.k)} kcal</td></tr><tr><td>Proteína</td><td>${n0(c.p)} g</td></tr><tr><td>Carbohidratos</td><td>${n0(c.c)} g</td></tr><tr><td>Grasa</td><td>${n0(c.f)} g</td></tr></table>
+    ${S.learn ? '<p class="hint">Se actualiza en cada revisión semanal. Mientras tanto, la actividad de tu perfil no influye.</p><button class="btn sec" data-ck="reset" style="margin-top:10px">Volver a la fórmula</button>' : ''}
   </div>
   <div class="card set"><div class="r" style="border:0"><span>Fijar mis propios objetivos</span><label class="sw"><input type="checkbox" id="sMan"${m.on ? ' checked' : ''} aria-label="Fijar objetivos a mano"><i></i></label></div>
     ${m.on ? `<div class="grid4"><div><label class="lbl" for="mk">kcal</label><input id="mk" data-m="k" inputmode="numeric" value="${inv(m.k)}"></div><div><label class="lbl" for="mp">Prot. g</label><input id="mp" data-m="p" inputmode="numeric" value="${inv(m.p)}"></div><div><label class="lbl" for="mc">Carb. g</label><input id="mc" data-m="c" inputmode="numeric" value="${inv(m.c)}"></div><div><label class="lbl" for="mf">Grasa g</label><input id="mf" data-m="f" inputmode="numeric" value="${inv(m.f)}"></div></div>
@@ -1072,7 +1142,8 @@ function bindSettings() {
   const v = $('#v-ajustes');
   v.addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.sex) { S.profile.sex = b.dataset.sex; done(); }
+    if (b.dataset.ck) checkAction(b);
+    else if (b.dataset.sex) { S.profile.sex = b.dataset.sex; done(); }
     else if (b.dataset.ph) { S.profile.phase = b.dataset.ph; S.phaseSet = true; done(); }
     else if (b.id === 'mCopy') { const c = calcTargets(); S.manual = { on: true, k: c.k, p: c.p, c: c.c, f: c.f }; done(); }
     else if (b.id === 'xJson') {
@@ -1125,7 +1196,7 @@ function bindSettings() {
       return;
     }
     if (t.id === 'sMan') { S.manual.on = t.checked; if (t.checked && !S.manual.touched) { const c = calcTargets(); Object.assign(S.manual, { k: c.k, p: c.p, c: c.c, f: c.f }); } done(); return; }
-    if (t.id === 'sAct') { S.profile.activity = +t.value; done(); return; }
+    if (t.id === 'sAct') { S.profile.activity = +t.value; const had = !!S.learn; S.learn = null; done(); if (had) toast('Actividad cambiada: vuelvo a la fórmula hasta la próxima revisión'); return; }
     if (t.id === 'sAdj') { if (S.profile.phase === 'cut') S.profile.adjCut = +t.value; else S.profile.adjBulk = +t.value; done(); return; }
     if (t.id === 'sW') { const kg = num(t.value); if (kg > 20 && kg < 400) { addWeight(today(), kg); done(); } else toast('Indica un peso válido'); return; }
     if (t.dataset.k) {

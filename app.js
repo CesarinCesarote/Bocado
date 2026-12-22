@@ -323,6 +323,14 @@ function entryRow(e) {
   const t = eT(e);
   return `<button class="it" data-e="${esc(e.id)}"><div class="grow"><div class="nm">${esc(e.n)}</div><div class="sub">${esc(qtyLabel(e))}${e.b ? ' · ' + esc(e.b) : ''}</div></div><div class="kc"><b>${n0(t.k)}</b><span class="sub">P ${n0(t.p)} · C ${n0(t.c)} · G ${n0(t.f)}</span></div></button>`;
 }
+// copiar un día entero: los ajustes manuales no se copian, solo la comida
+const copyable = d => (S.days[d] ? S.days[d].e : []).filter(e => e.m !== 'ajuste');
+function lastLogged(d) { for (let i = 1; i <= 7; i++) { const x = addD(d, -i); if (copyable(x).length) return x; } return null; }
+function copyDay(from, to) {
+  const list = copyable(from).map(e => Object.assign({}, e, { id: uid() })), ids = new Set(list.map(e => e.id));
+  dayObj(to, true).e.push(...list); stampTarget(to); save(); renderDiary();
+  toast(list.length + (list.length === 1 ? ' alimento copiado' : ' alimentos copiados'), 'Deshacer', () => { S.days[to].e = S.days[to].e.filter(e => !ids.has(e.id)); save(); render(); });
+}
 function renderDiary() {
   const d = curDay, o = S.days[d], es = o ? o.e : [], T = sumE(es), G = dayTarget(d);
   const rem = G.k - T.k, pct = G.k > 0 ? Math.min(T.k / G.k, 1) : 0, C = 2 * Math.PI * 52;
@@ -336,6 +344,10 @@ function renderDiary() {
     h += `<div class="card meal"><div class="mh"><h3>${lab}</h3><span class="mut">${me.length ? n0(t.k) + ' kcal' : ''}</span><button class="ib sm" data-more="${m}" aria-label="Opciones de ${lab}">${IC.more}</button><button class="ib add" data-add="${m}" aria-label="Añadir a ${lab}">${IC.plus}</button></div>`;
     if (me.length) h += `<div class="list">${me.map(entryRow).join('')}</div><div class="mmac mut">P ${n0(t.p)} g · C ${n0(t.c)} g · G ${n0(t.f)} g</div>`;
     h += '</div>';
+  }
+  if (!es.length) {
+    const src = lastLogged(d);
+    if (src) h += `<div class="card"><p class="mut" style="margin:0 0 10px;font-size:15px">¿Has comido lo mismo? El ${esc(dLabel(src).toLowerCase())} apuntaste ${n0(sumE(copyable(src)).k)} kcal.</p><button class="btn sec" data-cpd="${src}">Copiar todo ese día</button></div>`.replace('El ayer', 'Ayer');
   }
   const aj = es.filter(e => e.m === 'ajuste');
   if (aj.length) { const t = sumE(aj); h += `<div class="card meal"><div class="mh"><h3>Ajustes</h3><span class="mut">${(t.k > 0 ? '+' : '') + n0(t.k)} kcal</span></div><div class="list">${aj.map(entryRow).join('')}</div></div>`; }
@@ -360,6 +372,7 @@ function bindDiary() {
     else if (t.dataset.more) mealMenu(t.dataset.more);
     else if (t.dataset.e) editEntry(curDay, t.dataset.e);
     else if (t.dataset.ck) checkAction(t);
+    else if (t.dataset.cpd) copyDay(t.dataset.cpd, curDay);
     else if (t.dataset.full) { dayObj(curDay, true).full = t.dataset.full === '1'; save(); renderDiary(); }
   });
   v.addEventListener('input', e => {

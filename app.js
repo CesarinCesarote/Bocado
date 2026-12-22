@@ -103,7 +103,7 @@ function stampTarget(d) { const o = S.days[d]; if (!o) return; if (d >= today() 
 /* ---------- alimentos ---------- */
 const BASE = (window.BOCADO_FOODS || []).map(a => ({ key: 'b:' + a[0], n: a[0], b: '', k: a[1], p: a[2], c: a[3], f: a[4], u: a[5] || [], src: 'base' }));
 const BASE_MAP = new Map(BASE.map(f => [f.key, f]));
-const snap = f => ({ key: f.key, n: f.n, b: f.b || '', k: +f.k || 0, p: +f.p || 0, c: +f.c || 0, f: +f.f || 0, u: f.u || [], src: f.src, bc: f.bc || '', inc: !!f.inc, fix: f.fix || null });
+const snap = f => ({ key: f.key, n: f.n, b: f.b || '', k: +f.k || 0, p: +f.p || 0, c: +f.c || 0, f: +f.f || 0, u: f.u || [], src: f.src, bc: f.bc || '', inc: !!f.inc, fix: f.fix || null, ...(f.cv ? { cv: f.cv } : {}) });
 function recipeFood(r) {
   let g = 0, K = 0, P = 0, C = 0, F = 0;
   for (const it of r.items) { g += it.g; K += it.g * it.k / 100; P += it.g * it.p / 100; C += it.g * it.c / 100; F += it.g * it.f / 100; }
@@ -158,27 +158,49 @@ function localSearch(q, noRecipes) {
 /* ---------- control de calidad de los datos ---------- */
 // Ningún alimento puede pasar de ~900 kcal/100 g (grasa pura). Si las kcal no cuadran con los macros,
 // lo normal es que alguien haya puesto kJ en el campo de kcal.
-function checkEnergy(k, P, C, F, fib, kj) {
+// Excepción: el alcohol (7 kcal/g) no sale en los macros y los polialcoholes (0-2,4 kcal/g) cuentan como carbohidratos.
+// ev = { alc: g de alcohol, pol: g de polialcoholes, al: bebida alcohólica, sw: edulcorante } (ver energyHints)
+function checkEnergy(k, P, C, F, fib, kj, ev = {}) {
   const ok = [P, C, F].every(x => x != null && isFinite(x) && x >= 0) && P + C + F <= 105;
-  const est = ok ? 4 * P + 4 * C + 9 * F + 2 * (fib || 0) : null;
+  const alc = ev.alc > 0 ? ev.alc : 0, pol = Math.min(ev.pol > 0 ? ev.pol : 0, C || 0);
+  const est = ok ? 4 * P + 4 * C + 9 * F + 2 * (fib || 0) + 7 * alc - 1.6 * pol : null;
   const near = (a, b) => b > 0 && Math.abs(a - b) / b < 0.25;
-  if (k != null && k <= 900 && (!est || est < 30 || (k / est <= 1.6 && k / est >= 0.6))) return { k, fix: null };
-  if (kj != null && est && near(kj / 4.184, est)) return { k: kj / 4.184, fix: 'kj' };
-  if (k != null && est && near(k / 4.184, est)) return { k: k / 4.184, fix: 'kj' };
-  if (est && est > 0) return { k: est, fix: 'macros' };
+  // margen de kcal posibles: solo se abre si hay indicios de alcohol o de polialcoholes sin cantidad conocida
+  const lo = ok ? est - (pol ? 2.4 * pol : ev.sw ? 4 * C : 0) : 0;
+  const hi = ok ? est + (pol ? 1.6 * pol : 0) + (ev.al && !alc ? 7 * 40 : 0) : 0;
+  const open = hi - lo > 1, fits = x => x <= 1.6 * hi && x >= 0.6 * lo;
+  if (k != null && k <= 900 && (!est || (est < 30 && !alc) || fits(k))) return { k, fix: null };
+  const isKj = x => open ? fits(x) : near(x, est);
+  if (kj != null && est && isKj(kj / 4.184)) return { k: kj / 4.184, fix: 'kj' };
+  if (k != null && est && isKj(k / 4.184)) return { k: k / 4.184, fix: 'kj' };
+  if (est && est > 0 && !(ev.al && !alc)) return { k: est, fix: 'macros' };
   return { k, fix: 'dudoso' };
+}
+// indicios de alcohol o edulcorantes en el nombre, las categorías y los nutrientes de Open Food Facts
+const RX_ALC = /^(vino|cava|champan|champagne|prosecco|sidra|cerveza|vermut|vermu|vermouth|martini|moscatel|mistela|jerez|oporto|sangria|tinto de verano|licor|crema de (orujo|whisky)|orujo|ron|ginebra|gin|vodka|whisky|whiskey|brandy|conac|tequila|anis|pacharan|aperol|campari|baileys|jagermeister|limoncello)(?![a-z])/;
+const RX_NOALC = /sin alcohol|(^|[^0-9])0[.,]0|non-alcoholic|alcohol-free/;
+const RX_SW = /(^|[^a-z])(eritritol|xilitol|maltitol|sorbitol|isomalt|estevia|stevia|edulcorante|sucralosa|sacarina|polialcohol|chicles?)/;
+function energyHints(name, tags, n) {
+  const nm = norm(name).trim(), ct = (tags || []).join(' '), v = x => { const y = parseFloat(x); return isFinite(y) ? y : null; };
+  const vol = v(n && n.alcohol_100g), pol = v(n && n.polyols_100g);
+  return {
+    alc: vol > 0 && vol <= 80 ? vol * 0.789 : 0, // Open Food Facts da % vol; 1 ml de alcohol pesa 0,789 g
+    pol: pol > 0 ? pol : 0,
+    al: vol !== 0 && !RX_NOALC.test(nm + ' ' + ct) && (RX_ALC.test(nm) || /en:(alcoholic-beverages|wines|beers|liqueurs)( |$)/.test(ct)),
+    sw: RX_SW.test(nm) || /en:(sugar-substitutes|artificial-sweeteners|chewing-gum)/.test(ct)
+  };
 }
 const fixNote = f => f.fix === 'kj' ? 'Las kcal de este producto en Open Food Facts estaban en kJ; las he corregido.' : f.fix === 'macros' ? 'Las kcal de este producto en Open Food Facts no cuadraban con sus macros; uso las calculadas con los macros.' : f.fix === 'dudoso' ? 'Los datos de este producto parecen erróneos: compruébalos con la etiqueta y usa «Corregir valores».' : '';
 // repara productos y registros guardados antes de este control
 function repairStored() {
   let nf = 0, ne = 0;
-  const fixFood = f => { if (!f || f.src !== 'off') return; const r = checkEnergy(+f.k, +f.p, +f.c, +f.f, f.mi && f.mi.fib, null); if (r.fix && r.fix !== 'dudoso' && Math.abs(r.k - f.k) > 1) { f.k = r.k; f.fix = r.fix; nf++; } };
+  const fixFood = f => { if (!f || f.src !== 'off' || f.cv) return; const r = checkEnergy(+f.k, +f.p, +f.c, +f.f, f.mi && f.mi.fib, null, energyHints(f.n)); if (r.fix && r.fix !== 'dudoso' && Math.abs(r.k - f.k) > 1) { f.k = r.k; f.fix = r.fix; nf++; } };
   Object.values(S.off || {}).forEach(fixFood);
   (S.recents || []).forEach(r => fixFood(r.food));
   (S.favs || []).forEach(fixFood);
   Object.values(S.days || {}).forEach(o => (o.e || []).forEach(e => {
     if (e.src === 'macro' || !(e.k > 900)) return;
-    const r = checkEnergy(+e.k, +e.p, +e.c, +e.f, null, null);
+    const r = checkEnergy(+e.k, +e.p, +e.c, +e.f, null, null, energyHints(e.n));
     if (r.fix && r.fix !== 'dudoso') { e.k = r.k; ne++; }
   }));
   if (nf || ne) { save(); setTimeout(() => toast(`He corregido ${nf + ne} dato${nf + ne === 1 ? '' : 's'} con kcal imposibles`), 1200); }
@@ -192,7 +214,7 @@ function offFood(p, code) {
   if (k == null) { const kj = v(n['energy-kj_100g']) ?? v(n['energy_100g']); if (kj != null) k = kj / 4.184; }
   if (k == null) return null;
   const P = v(n.proteins_100g), C = v(n.carbohydrates_100g), F = v(n.fat_100g);
-  const chk = checkEnergy(k, P, C, F, v(n.fiber_100g), v(n['energy-kj_100g']) ?? v(n['energy_100g']));
+  const chk = checkEnergy(k, P, C, F, v(n.fiber_100g), v(n['energy-kj_100g']) ?? v(n['energy_100g']), energyHints(p.product_name_es || p.product_name, p.categories_tags, n));
   k = chk.k;
   const u = [];
   const sq = v(p.serving_quantity);
@@ -201,10 +223,10 @@ function offFood(p, code) {
   if (pq > 0 && pq < 5000 && pq !== sq) u.push(['envase', pq]);
   return {
     key: 'o:' + code, bc: String(code), n: String(p.product_name_es || p.product_name || ('Producto ' + code)).trim(),
-    b: String(p.brands || '').split(',')[0].trim(), k, p: P ?? 0, c: C ?? 0, f: F ?? 0, u, src: 'off', fix: chk.fix, inc: P == null || C == null || F == null || chk.fix === 'dudoso'
+    b: String(p.brands || '').split(',')[0].trim(), k, p: P ?? 0, c: C ?? 0, f: F ?? 0, u, src: 'off', fix: chk.fix, cv: 2, inc: P == null || C == null || F == null || chk.fix === 'dudoso'
   };
 }
-const OFF_FIELDS = 'code,product_name,product_name_es,brands,nutriments,serving_quantity,product_quantity';
+const OFF_FIELDS = 'code,product_name,product_name_es,brands,nutriments,serving_quantity,product_quantity,categories_tags';
 async function lookupBarcode(code) {
   const mine = S.foods.find(f => f.bc === code);
   if (mine) return mine;
@@ -217,6 +239,39 @@ async function lookupBarcode(code) {
   if (!f) return { missing: true, n: j.product.product_name_es || j.product.product_name || '' };
   S.off[code] = snap(f); save();
   return S.off[code];
+}
+// El control anterior (sin cv) cambió por error las kcal de bebidas alcohólicas y edulcorantes, y el valor original no se guardó:
+// vuelve a pedir una vez a Open Food Facts los productos que tocó y corrige también el diario y las recetas
+let recheckBusy = false;
+async function recheckFixed() {
+  if (recheckBusy || !navigator.onLine) return;
+  recheckBusy = true;
+  let changed = 0;
+  try {
+    const old = f => f && f.src === 'off' && f.bc && !f.cv && (f.fix === 'macros' || f.fix === 'kj');
+    const codes = new Set([...Object.values(S.off), ...S.favs, ...S.recents.map(r => r.food)].filter(old).map(f => f.bc));
+    for (const code of codes) {
+      const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${OFF_FIELDS}`);
+      if (!r.ok && r.status !== 404) break;
+      const j = await r.json(), nf = j.status === 1 && j.product ? offFood(j.product, code) : null, key = 'o:' + code;
+      const all = [S.off[code], ...S.favs.filter(f => f.key === key), ...S.recents.filter(x => x.key === key).map(x => x.food)].filter(old);
+      const near = (a, b) => Math.abs(a - b) < 0.5;
+      let hit = false;
+      for (const f of all) {
+        f.cv = 2;
+        // solo si es el mismo producto: si los macros han cambiado, no se toca lo ya guardado
+        if (!nf || nf.fix === 'macros' || nf.fix === 'dudoso' || near(nf.k, f.k) || !['p', 'c', 'f'].every(x => near(nf[x], f[x]))) continue;
+        const was = f.k, fix = e => { if (e.key === key && near(e.k, was) && ['p', 'c', 'f'].every(x => near(nf[x], e[x]))) e.k = nf.k; };
+        Object.values(S.days).forEach(o => (o.e || []).forEach(fix));
+        S.recipes.forEach(x => x.items.forEach(fix));
+        f.k = nf.k; f.fix = nf.fix; hit = true;
+      }
+      if (hit) changed++;
+      save();
+    }
+  } catch (e) { /* sin conexión: se reintenta al volver a abrir */ }
+  finally { recheckBusy = false; }
+  if (changed) { if (!$('.sheet')) render(); toast(`He recuperado las kcal de la etiqueta de ${changed} producto${changed === 1 ? '' : 's'}`); }
 }
 let offCtl = null;
 async function searchOFF(q) {
@@ -1429,12 +1484,13 @@ function parseMacroMsg(text) {
   return Object.assign({ act, d, m: detectMeal(t) }, v);
 }
 function localParse(text) {
-  let n = wordsToDigits(norm(text));
+  // la coma entre dos cifras es decimal («62,5 g»), no separa alimentos
+  let n = wordsToDigits(norm(text)).replace(/(^|\s)(?:1\/2|½)(?=\s)/g, '$10.5');
   const meal = detectMeal(n);
   const ayer = /(^|[^a-z])ayer/.test(n);
   n = n.replace(/\b(hoy|ayer|he|hemos|me he|tomado|comido|cenado|desayunado|merendado|almorzado|picado|bebido|para|de|en el|en la|el|la|al)\s+(desayuno|desayunar|comida|comer|merienda|merendar|cena|cenar|almuerzo|almorzar|snack|snacks|picoteo)\b/g, ' ')
     .replace(/\b(hoy|ayer|he desayunado|he comido|he cenado|he merendado|he almorzado|he tomado|me he tomado|he picado|he bebido|desayune|comi|cene|merende|almorce|tome|me tome|bebi|pique|desayuno|comida|merienda|cena|almuerzo|snacks?|picoteo)\b\s*:?/g, ' ');
-  const segs = n.split(/,|;|\+|\n|\sy\s|\scon\s|\stambien\s/).map(x => x.trim().replace(/^(y|con|tambien|mas|luego|despues)\s+/, '')).filter(x => x.length > 1);
+  const segs = n.split(/(?<!\d),|,(?!\d)|;|\+|\n|\sy\s|\scon\s|\stambien\s/).map(x => x.trim().replace(/^(y|con|tambien|mas|luego|despues)\s+/, '')).filter(x => x.length > 1);
   const items = [], missing = [];
   for (let seg of segs) {
     let qty = null, unitW = null, grams = null;
@@ -1461,7 +1517,11 @@ function localParse(text) {
     let unit = 'g', q = grams, g = grams, est = false;
     if (g == null) {
       const u = unitGrams(f, unitW) || (qty != null && !unitW && f.u && f.u.length ? unitsOf(f)[0] : null);
-      if (u) { unit = u[0]; q = qty != null ? qty : 1; g = q * u[1]; }
+      if (u) {
+        unit = u[0]; q = qty != null ? qty : 1;
+        if (!unitW && /^medi[oa]\b/.test(norm(unit))) q *= 2; // la unidad ya es media pieza: «medio aguacate» = 1, «un aguacate» = 2
+        g = q * u[1];
+      }
       else {
         const lu = lastUse(f.key);
         if (lu && qty == null) { unit = lu.unit; q = lu.qty; const ug = lu.unit === 'g' ? 1 : (unitGrams(f, lu.unit) || [0, 1])[1]; g = q * ug; }
@@ -1514,7 +1574,7 @@ En "respuesta" escribe una frase corta en español; no repitas la lista de alime
     let f = it.id >= 0 && cands[it.id] ? cands[it.id] : null;
     if (!f) {
       if (!(it.kcal_100g >= 0)) continue;
-      const ck = checkEnergy(+it.kcal_100g, +it.prot_100g || 0, +it.carb_100g || 0, +it.grasa_100g || 0, 0, null);
+      const ck = checkEnergy(+it.kcal_100g, +it.prot_100g || 0, +it.carb_100g || 0, +it.grasa_100g || 0, 0, null, energyHints(it.nombre));
       f = { key: 'ia:' + norm(it.nombre).replace(/[^a-z0-9]+/g, '-'), n: it.nombre, b: '', k: ck.k, p: +it.prot_100g || 0, c: +it.carb_100g || 0, f: +it.grasa_100g || 0, u: [], src: 'ia' };
     }
     const m = MEAL[it.comida] ? it.comida : autoMeal();
@@ -1767,7 +1827,8 @@ let lastToday = today();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) pullInbox(); if (document.hidden || today() === lastToday) return; if (curDay === lastToday) curDay = today(); lastToday = today(); if (!$('.sheet')) render(); });
 render();
 pullInbox();
-window.addEventListener('online', pullInbox);
+window.addEventListener('online', () => { pullInbox(); recheckFixed(); });
+recheckFixed();
 try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) { /* nada */ }
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }

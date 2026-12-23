@@ -408,7 +408,7 @@ function renderDiary() {
   if (aj.length) { const t = sumE(aj); h += `<div class="card meal"><div class="mh"><h3>Ajustes</h3><span class="mut">${(t.k > 0 ? '+' : '') + n0(t.k)} kcal</span></div><div class="list">${aj.map(entryRow).join('')}</div></div>`; }
   if (d < today() && es.length) {
     const full = dayFull(d);
-    h += `<div class="card"><label class="lbl" style="margin-top:0">¿Apuntaste todo lo que comiste este día?</label><div class="seg"><button data-full="1" class="${full ? 'on' : ''}">Sí, completo</button><button data-full="0" class="${full ? '' : 'on'}">No, falta algo</button></div><p class="hint">Los días incompletos no cuentan para calcular tu gasto.</p></div>`;
+    h += `<div class="card"><label class="lbl" style="margin-top:0">¿Apuntaste todo lo que comiste este día?</label><div class="seg"><button data-full="1" class="${full ? 'on' : ''}">Sí, completo</button><button data-full="0" class="${full ? '' : 'on'}">No, falta algo</button></div><p class="hint">Los días incompletos no cuentan para tus medias ni para calcular tu gasto.</p></div>`;
   }
   h += `<div class="card"><label class="lbl" for="note" style="margin-top:0">Notas del día</label><textarea id="note" rows="3" placeholder="Entreno, hambre, cómo te has sentido…">${esc(o ? o.note : '')}</textarea></div>`;
   $('#v-diario').innerHTML = h;
@@ -955,7 +955,7 @@ function regress(pts) { // pts [{x(ms), y}] -> pendiente por día
 }
 function rangeDays() {
   const t = today(), from = addD(t, -(pRange - 1)), out = [];
-  for (let i = 0; i < pRange; i++) { const d = addD(from, i), o = S.days[d], es = o ? o.e : []; out.push(Object.assign({ d, has: es.length > 0, G: dayTarget(d) }, sumE(es))); }
+  for (let i = 0; i < pRange; i++) { const d = addD(from, i), o = S.days[d], es = o ? o.e : []; out.push(Object.assign({ d, has: es.length > 0, full: d < t && dayFull(d), G: dayTarget(d) }, sumE(es))); }
   return { from, t, days: out };
 }
 /* ---------- REVISIÓN SEMANAL ---------- */
@@ -1033,17 +1033,21 @@ function bodyFat() {
 function renderProgress() {
   const { from, t, days } = rangeDays();
   const logged = days.filter(x => x.has);
-  const avg = k => logged.length ? logged.reduce((s, x) => s + x[k], 0) / logged.length : 0;
+  // hoy (a medias) y los días incompletos bajarían la media sin que hayas comido menos: se ven en la gráfica, pero no cuentan
+  const whole = logged.filter(x => x.full), part = logged.filter(x => !x.full && x.d < t).length, hoy = logged.some(x => x.d === t);
+  const avg = k => whole.length ? whole.reduce((s, x) => s + x[k], 0) / whole.length : 0;
+  const out = [hoy ? 'hoy' : '', part ? (part === 1 ? '1 día incompleto' : part + ' días incompletos') : ''].filter(Boolean).join(' ni ');
+  const base = !logged.length ? '' : !whole.length ? 'Las medias aparecerán cuando haya algún día completo.' : `Medias con ${whole.length === 1 ? '1 día completo' : whole.length + ' días completos'}.${out ? ` No ${+hoy + part === 1 ? 'cuenta' : 'cuentan'} ${out}.` : ''}`;
   const G = targets();
-  const hits = logged.filter(x => Math.abs(x.k - x.G.k) <= x.G.k * 0.1).length;
+  const hits = whole.filter(x => Math.abs(x.k - x.G.k) <= x.G.k * 0.1).length;
   const W = sortedW(), Wr = W.filter(w => w.d >= from && w.d <= t);
   const slope = Wr.length >= 2 ? regress(Wr.map(w => ({ x: dms(w.d), y: w.kg }))) : null;
   const ad = adaptiveTDEE(), bf = bodyFat();
   let h = `<h1>Progreso</h1><div class="seg" id="pR" style="margin-bottom:14px">${[[7, '7 días'], [30, '30 días'], [90, '90 días'], [365, '1 año']].map(([v, l]) => `<button data-r="${v}" class="${v === pRange ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   h += `<div class="card"><div class="ch-h"><h3>Calorías</h3><span class="sub">${logged.length} de ${pRange} días registrados</span></div>
-    <div class="kpis"><div class="kpi"><span>Media diaria</span><b>${logged.length ? n0(avg('k')) : '—'}</b></div><div class="kpi"><span>Objetivo actual</span><b>${n0(G.k)}</b></div><div class="kpi"><span>Días en ±10 %</span><b>${logged.length ? n0(hits / logged.length * 100) + '<small> %</small>' : '—'}</b></div></div>
-    <div class="fig" id="figK"></div><div class="leg"><span><i style="background:var(--acc)"></i>kcal consumidas</span><span><i style="background:transparent;border-top:2px dashed #8e8e93;height:0;border-radius:0;width:14px"></i>objetivo</span></div></div>`;
-  h += `<div class="card"><h3 style="font-size:17px;margin-bottom:12px">Macros: media diaria</h3>${macroBars({ k: 0, p: avg('p'), c: avg('c'), f: avg('f') }, G)}</div>`;
+    <div class="kpis"><div class="kpi"><span>Media diaria</span><b>${whole.length ? n0(avg('k')) : '—'}</b></div><div class="kpi"><span>Objetivo actual</span><b>${n0(G.k)}</b></div><div class="kpi"><span>Días en ±10 %</span><b>${whole.length ? n0(hits / whole.length * 100) + '<small> %</small>' : '—'}</b></div></div>
+    <div class="fig" id="figK"></div><div class="leg"><span><i style="background:var(--acc)"></i>kcal consumidas</span><span><i style="background:transparent;border-top:2px dashed #8e8e93;height:0;border-radius:0;width:14px"></i>objetivo</span>${whole.length < logged.length ? '<span><i style="background:var(--acc);opacity:.35"></i>sin completar</span>' : ''}</div>${base ? `<p class="hint">${base}</p>` : ''}</div>`;
+  h += `<div class="card"><h3 style="font-size:17px;margin-bottom:12px">Macros: media diaria</h3>${whole.length ? macroBars({ k: 0, p: avg('p'), c: avg('c'), f: avg('f') }, G) : '<p class="mut" style="margin:0;font-size:15px">Todavía no hay días completos en este periodo.</p>'}</div>`;
   h += `<div class="card"><div class="ch-h"><h3>Peso</h3><span class="sub">fuente: tus registros</span></div>
     <div class="kpis"><div class="kpi"><span>Actual</span><b>${W.length ? n1(W[W.length - 1].kg) + '<small> kg</small>' : '—'}</b></div><div class="kpi"><span>Cambio en el periodo</span><b>${Wr.length >= 2 ? (Wr[Wr.length - 1].kg - Wr[0].kg > 0 ? '+' : '') + n1(Wr[Wr.length - 1].kg - Wr[0].kg) + '<small> kg</small>' : '—'}</b></div><div class="kpi"><span>Tendencia</span><b>${slope != null ? (slope > 0 ? '+' : '') + n1(slope * 7 * 100 / 100) + '<small> kg/sem</small>' : '—'}</b></div></div>
     <div class="fig" id="figW"></div><div class="leg"><span><i style="background:#fff"></i>pesajes</span><span><i style="background:var(--acc)"></i>media de 7 días</span></div>
@@ -1082,7 +1086,7 @@ function drawBars(el, days) {
   days.forEach((d, i) => {
     if (!d.has) return;
     const x = pl + i * bw + bw * 0.16, w = Math.max(1.5, bw * 0.68), over = d.k > d.G.k * 1.1;
-    s += `<rect x="${x}" y="${y(d.k)}" width="${w}" height="${Math.max(0, pt + ih - y(d.k))}" rx="${Math.min(3, w / 2)}" fill="${over ? '#ff6b8a' : '#ff9f0a'}"/>`;
+    s += `<rect x="${x}" y="${y(d.k)}" width="${w}" height="${Math.max(0, pt + ih - y(d.k))}" rx="${Math.min(3, w / 2)}" fill="${over ? '#ff6b8a' : '#ff9f0a'}"${d.full ? '' : ' opacity=".35"'}/>`;
   });
   let path = ''; days.forEach((d, i) => { const x0 = pl + i * bw, x1 = x0 + bw; path += `${i ? 'L' : 'M'}${x0},${y(d.G.k)}L${x1},${y(d.G.k)}`; });
   s += `<path d="${path}" fill="none" stroke="#8e8e93" stroke-width="1.5" stroke-dasharray="4 3"/>`;

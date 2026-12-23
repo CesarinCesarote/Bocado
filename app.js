@@ -393,6 +393,7 @@ function renderDiary() {
   if (!S.phaseSet) h += `<div class="card onb"><h3>¿En qué fase estás ahora?</h3><p class="mut">Con esto ajusto tus calorías objetivo. Puedes cambiarlo cuando quieras en Ajustes.</p><div class="seg" id="onb"><button data-p="cut">Definición</button><button data-p="mant">Mantenimiento</button><button data-p="bulk">Volumen</button></div></div>`;
   h += `<div class="card sum"><div class="ringw"><svg viewBox="0 0 120 120" class="ring" aria-hidden="true"><circle cx="60" cy="60" r="52" class="rt"/><circle cx="60" cy="60" r="52" class="rv${rem < 0 ? ' over' : ''}" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - pct)}" transform="rotate(-90 60 60)"/></svg><div class="ringc"><b>${n0(Math.abs(rem))}</b><span>${rem >= 0 ? 'kcal restantes' : 'kcal de más'}</span></div></div>
     <div class="sumr"><div><span class="mut">Consumidas</span><b>${n0(T.k)}</b></div><div><span class="mut">Objetivo</span><b>${n0(G.k)}</b></div></div>${macroBars(T, G)}</div>`;
+  h += inboxCard();
   if (d === today()) { const ad = adaptiveTDEE(); if (checkDue(ad)) h += checkCard(ad); }
   for (const [m, lab] of MEALS) {
     const me = es.filter(e => e.m === m), t = sumE(me);
@@ -427,6 +428,7 @@ function bindDiary() {
     else if (t.dataset.more) mealMenu(t.dataset.more);
     else if (t.dataset.e) editEntry(curDay, t.dataset.e);
     else if (t.dataset.ck) checkAction(t);
+    else if (t.id === 'ibSaveD') saveInboxPw($('#ibPwD'));
     else if (t.dataset.cpd) copyDay(t.dataset.cpd, curDay);
     else if (t.dataset.full) { dayObj(curDay, true).full = t.dataset.full === '1'; save(); renderDiary(); }
   });
@@ -1194,7 +1196,7 @@ function renderSettings() {
   </div>
   <div class="card set"><h3>Buzón de Claude</h3>
     <p class="hint" style="margin:0 0 12px">Lo que Claude apunta desde la conversación llega cifrado. Pon aquí la contraseña del buzón una sola vez; se guarda solo en este iPhone.</p>
-    ${getInboxPw() ? `<p style="margin:0 0 12px;font-size:15px">Contraseña guardada ✓</p><button class="btn sec" id="ibCheck">Comprobar el buzón ahora</button><button class="btn danger" id="ibDel">Quitar contraseña</button>` : `<div class="srch" style="margin:0"><input id="ibPw" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="Contraseña del buzón" aria-label="Contraseña del buzón"><button class="btn sml" id="ibSave">Guardar</button></div>`}
+    ${getInboxPw() ? `<p style="margin:0 0 12px;font-size:15px">Contraseña guardada ✓${INBOXMSG[inboxState] ? '<br><span class="mut">' + INBOXMSG[inboxState] + '</span>' : ''}</p><button class="btn sec" id="ibCheck">Comprobar el buzón ahora</button><button class="btn danger" id="ibDel">Quitar contraseña</button>` : `<div class="srch" style="margin:0"><input id="ibPw" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="Contraseña del buzón" aria-label="Contraseña del buzón"><button class="btn sml" id="ibSave">Guardar</button></div>`}
   </div>
   <div class="card set"><h3>Tus datos</h3>
     <p class="hint" style="margin:0 0 12px">Todo se guarda solo en este iPhone. ${S.lastBackup ? 'Última copia: ' + esc(dLabel(S.lastBackup.slice(0, 10))) + '.' : 'Aún no has hecho ninguna copia.'} Guárdala en Archivos o iCloud de vez en cuando.</p>
@@ -1219,13 +1221,10 @@ function bindSettings() {
       if (await shareFile(name, JSON.stringify(S), 'application/json')) { S.lastBackup = new Date().toISOString(); save(); renderSettings(); }
     }
     else if (b.id === 'ibSave') {
-      const pw = $('#ibPw').value.trim();
-      if (pw.length < 8) { toast('La contraseña es demasiado corta'); return; }
-      try { localStorage.setItem(INBOXPW, pw); } catch (err) { toast('No se pudo guardar'); return; }
-      S.inboxWarned = false; save(); renderSettings(); toast('Contraseña guardada'); pullInbox();
+      saveInboxPw($('#ibPw'));
     }
-    else if (b.id === 'ibCheck') { pullInbox(); toast('Comprobando el buzón…'); }
-    else if (b.id === 'ibDel') { if (await ask('Quitar contraseña', 'Dejarás de recibir lo que apunta Claude hasta que la vuelvas a poner.', 'Quitar', true)) { try { localStorage.removeItem(INBOXPW); } catch (err) { /* nada */ } renderSettings(); } }
+    else if (b.id === 'ibCheck') { toast('Comprobando el buzón…'); pullInbox(true); }
+    else if (b.id === 'ibDel') { if (await ask('Quitar contraseña', 'Dejarás de recibir lo que apunta Claude hasta que la vuelvas a poner.', 'Quitar', true)) { try { localStorage.removeItem(INBOXPW); } catch (err) { /* nada */ } inboxState = 'nopw'; render(); } }
     else if (b.id === 'aiSave') {
       const k = $('#aiKey').value.trim(), kind = keyKind(k);
       if (!kind) { toast('No reconozco la clave: las de Gemini empiezan por AIza y las de Anthropic por sk-ant-'); return; }
@@ -1765,6 +1764,20 @@ function bindChat() {
 let inboxBusy = false;
 const INBOXPW = 'bocado.inboxpw';
 const getInboxPw = () => { try { return localStorage.getItem(INBOXPW) || ''; } catch (e) { return ''; } };
+// Estado de la última comprobación: '' | nopw | badpw | net | ok. Si falta la contraseña o falla, se ve siempre en el Diario.
+let inboxState = '';
+const INBOXMSG = { badpw: 'No abre el buzón: quítala y vuelve a ponerla.', net: 'La última comprobación falló por la conexión.', ok: 'Buzón al día.' };
+function setInbox(st) { if (inboxState === st) return; inboxState = st; if (!$('.sheet')) render(); }
+function inboxCard() {
+  if (inboxState !== 'nopw' && inboxState !== 'badpw') return '';
+  return `<div class="card"><h3>${inboxState === 'nopw' ? 'Falta la contraseña del buzón' : 'La contraseña del buzón no es correcta'}</h3><p class="mut" style="margin:6px 0 12px;font-size:15px">Sin ella no puedo mostrarte lo que Claude te ha apuntado. Solo hay que ponerla una vez.</p><div class="srch" style="margin:0"><input id="ibPwD" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Contraseña del buzón" aria-label="Contraseña del buzón"><button class="btn sml" id="ibSaveD">Guardar</button></div></div>`;
+}
+function saveInboxPw(inp) {
+  const pw = inp.value.replace(/\s+/g, '').toLowerCase();
+  if (pw.length < 8) { toast('La contraseña es demasiado corta'); return; }
+  try { localStorage.setItem(INBOXPW, pw); } catch (err) { toast('No se pudo guardar'); return; }
+  inp.blur(); toast('Comprobando la contraseña…'); inboxState = ''; render(); pullInbox(true);
+}
 const b64d = s2 => Uint8Array.from(atob(s2), ch => ch.charCodeAt(0));
 // AES-256-GCM con clave derivada por PBKDF2-SHA256 (iteraciones en enc.it)
 async function decryptInbox(enc, pw) {
@@ -1773,19 +1786,21 @@ async function decryptInbox(enc, pw) {
   const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(enc.iv) }, key, b64d(enc.ct));
   return JSON.parse(new TextDecoder().decode(pt));
 }
-async function pullInbox() {
-  if (inboxBusy || !navigator.onLine) return;
+async function pullInbox(manual) {
+  if (inboxBusy) return;
+  if (!navigator.onLine) { if (manual) toast('Sin conexión: inténtalo cuando tengas internet'); return; }
   inboxBusy = true;
   try {
     const r = await fetch('inbox.json?t=' + Date.now(), { cache: 'no-store' });
-    if (!r.ok) return;
+    if (!r.ok) throw new Error('http ' + r.status);
     let j = await r.json();
     if (j && j.enc) {
       const pw = getInboxPw();
-      if (!pw) { if (!S.inboxWarned) { S.inboxWarned = true; save(); toast('Pon la contraseña del buzón en Ajustes para recibir lo que apunta Claude'); } return; }
+      if (!pw) { setInbox('nopw'); return; }
       try { j = await decryptInbox(j.enc, pw); }
-      catch (err) { toast('La contraseña del buzón no es correcta (Ajustes)'); return; }
+      catch (err) { setInbox('badpw'); if (manual) toast('Esa contraseña no abre el buzón'); return; }
     }
+    setInbox('ok');
     const done = new Set(S.inboxDone || []);
     const added = [];
     for (const it of (j && j.items) || []) {
@@ -1813,8 +1828,8 @@ async function pullInbox() {
       chatPush({ role: 'b', text: `Claude ha apuntado desde la conversación: ${added.map(a => a.t).join(', ')}${kc ? ' (' + n0(kc) + ' kcal)' : ''}. ${remainingLine()}` });
       if (!$('.sheet')) render();
       toast(`Claude ha añadido ${added.length} ${added.length === 1 ? 'registro' : 'registros'}`);
-    }
-  } catch (e) { /* sin conexión o buzón vacío */ }
+    } else if (manual) toast('El buzón está al día: no hay nada nuevo');
+  } catch (e) { if (inboxState !== 'nopw' && inboxState !== 'badpw') setInbox('net'); if (manual) toast('No he podido leer el buzón. Inténtalo otra vez'); }
   finally { inboxBusy = false; }
 }
 

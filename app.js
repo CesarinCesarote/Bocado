@@ -133,6 +133,30 @@ function pushRecent(food, unit, qty) {
   if (S.recents.length > 60) S.recents.length = 60;
 }
 const lastUse = key => S.recents.find(r => r.key === key);
+// cantidad guardada -> { unit, qty, g } con el peso actual de la unidad; si esa unidad ya no existe, null
+function useNow(food, unit, qty) {
+  if (unit === 'g') return { unit, qty, g: qty };
+  const u = unitsOf(food).find(x => x[0] === unit);
+  return u ? { unit, qty, g: qty * u[1] } : null;
+}
+// lo que sueles tomar en una comida: alimentos apuntados en ella 2 días o más de los últimos 60.
+// Lo reciente pesa más, y cada uno lleva la última cantidad usada en esa misma comida
+function mealHabits(m, date) {
+  const from = addD(date, -60), by = new Map();
+  for (const d of Object.keys(S.days).filter(x => x > from && x <= date).sort()) {
+    const w = 0.5 ** ((dms(date) - dms(d)) / 864e5 / 14), seen = new Set();
+    for (const e of S.days[d].e) {
+      if (e.m !== m || !e.key || e.src === 'macro' || !(e.g > 0)) continue;
+      const h = by.get(e.key) || { n: 0, sc: 0 };
+      if (!seen.has(e.key)) { h.n++; h.sc += w; seen.add(e.key); }
+      h.e = e; by.set(e.key, h);
+    }
+  }
+  return [...by.values()].filter(h => h.n >= 2).sort((a, b) => b.sc - a.sc).slice(0, 6).map(({ e }) => {
+    const lu = lastUse(e.key), food = getFood(e.key) || (lu && lu.food) || { key: e.key, n: e.n, b: e.b || '', k: e.k, p: e.p, c: e.c, f: e.f, u: [], src: e.src };
+    return { food, use: useNow(food, e.unit || 'g', e.qty != null ? e.qty : e.g) || { unit: 'g', qty: Math.round(e.g * 10) / 10, g: e.g } };
+  });
+}
 // unidades del alimento con los pesos que haya guardado el usuario («mi plátano pesa 135 g»)
 const unitsOf = food => (food.u || []).map(([l, g]) => [l, (S.unitW && S.unitW[food.key] && S.unitW[food.key][l]) || g]);
 function setUnitW(key, label, g) { S.unitW = S.unitW || {}; (S.unitW[key] = S.unitW[key] || {})[label] = g; save(); }
@@ -532,7 +556,7 @@ function openMacroForm({ date = curDay, meal = 'snacks', entry = null } = {}) {
 
 /* ---------- SELECTOR DE ALIMENTOS ---------- */
 function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick } = {}) {
-  let tab = S.recents.length ? 'rec' : 'base', cur = [], added = 0, q = '', offT = null;
+  let tab = S.recents.length ? 'rec' : 'base', cur = [], use = [], added = 0, q = '', offT = null;
   const diary = mode === 'diary';
   const el = sheet({
     title: diary ? 'Añadir alimento' : mode === 'pick' ? 'Elegir alimento' : 'Añadir ingrediente', left: diary ? 'Cerrar' : 'Cancelar', right: diary ? 'Listo' : null,
@@ -543,8 +567,9 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
       <div id="pRes"></div>`
   });
   const res = $('#pRes', el);
+  const useAt = i => { if (use[i]) return use[i]; const r = lastUse(cur[i].key); return r ? useNow(cur[i], r.unit, r.qty) : null; };
   const row = (f, i, quick) => {
-    const lu = lastUse(f.key);
+    const lu = useAt(i);
     const portion = lu ? (lu.unit !== 'g' ? `${n1(lu.qty)} ${lu.unit}` : `${n0(lu.qty)} g`) : '';
     return `<div class="fr"><button class="it grow" data-i="${i}"><div class="grow"><div class="nm">${esc(f.n)}</div><div class="sub">${srcBadge(f)} ${f.b ? esc(f.b) + ' · ' : ''}${n0(f.k)} kcal/100 g${portion ? ' · última: ' + esc(portion) : ''}${f.fix === 'kj' || f.fix === 'macros' ? ' <span class="badge warn">kcal corregidas</span>' : f.inc ? ' <span class="badge warn">revisar</span>' : ''}</div></div></button>${quick && lu ? `<button class="qa" data-q="${i}" aria-label="Añadir ${esc(f.n)} con la última cantidad">${IC.plus}</button>` : ''}</div>`;
   };
@@ -558,12 +583,19 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
     else if (tab === 'rcp') { arr = S.recipes.map(recipeFood); empty = 'Crea recetas en la pestaña Mis comidas.'; }
     else { arr = BASE; }
     if (mode === 'recipe') arr = arr.filter(f => f.src !== 'receta');
-    cur = arr;
+    const hab = diary && tab === 'rec' ? mealHabits(meal, date) : [];
+    if (hab.length) {
+      const ks = new Set(hab.map(h => h.food.key)), rest = arr.filter(f => !ks.has(f.key));
+      cur = hab.map(h => h.food).concat(rest); use = hab.map(h => h.use);
+      res.innerHTML = `<div class="sect" style="margin-top:4px">Habitual en ${MEAL[meal]}</div><div class="card list" style="padding-block:2px">${listHTML(cur.slice(0, hab.length), true)}</div>${rest.length ? `<div class="sect">Recientes</div><div class="card list" style="padding-block:2px">${listHTML(rest, true, hab.length)}</div>` : ''}`;
+      return;
+    }
+    cur = arr; use = [];
     res.innerHTML = arr.length ? `<div class="card list" style="padding-block:2px">${listHTML(arr, true)}</div>` : `<p class="empty">${empty}</p>`;
   }
   function drawSearch(online, state) {
     const loc = localSearch(q, mode === 'recipe');
-    cur = loc.concat(online || []);
+    cur = loc.concat(online || []); use = [];
     let h = loc.length ? `<div class="card list" style="padding-block:2px">${listHTML(loc, true)}</div>` : '';
     h += `<div class="sect">Open Food Facts · productos en España ${state === 'load' ? '<i class="spin"></i>' : ''}</div>`;
     if (state === 'err') h += '<p class="empty">Sin conexión con Open Food Facts. Prueba a escanear el código o añádelo a mano.</p>';
@@ -584,8 +616,8 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
       catch (e) { if (e.name !== 'AbortError' && mine === q) drawSearch(null, 'err'); }
     }, 650);
   }
-  const choose = (food) => openQty({
-    food, meal, date, mode,
+  const choose = (food, init) => openQty({
+    food, meal, date, mode, init: init || null,
     onDone: (r) => {
       if (diary) { added++; toast(`Añadido a ${MEAL[r.meal]}`); }
       else { el._close(); onPick && onPick(r); }
@@ -594,16 +626,15 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
   el.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b || !el.contains(b)) return;
-    if (b.dataset.m) { meal = b.dataset.m; $$('#pMeal button', el).forEach(x => x.classList.toggle('on', x === b)); }
+    if (b.dataset.m) { meal = b.dataset.m; $$('#pMeal button', el).forEach(x => x.classList.toggle('on', x === b)); if (tab === 'rec' && !q) drawTab(); }
     else if (b.dataset.t) { tab = b.dataset.t; $('#pq', el).value = ''; q = ''; drawTab(); }
     else if (b.dataset.q != null) {
-      const f = cur[+b.dataset.q], lu = lastUse(f.key);
+      const f = cur[+b.dataset.q], lu = useAt(+b.dataset.q);
       if (!lu) return;
-      const ug = lu.unit === 'g' ? 1 : (unitsOf(f).find(u => u[0] === lu.unit) || [0, 1])[1];
-      if (diary) { addEntry(date, meal, f, lu.qty * ug, lu.unit, lu.qty); added++; toast(`${f.n} · ${n0(lu.qty * ug * f.k / 100)} kcal en ${MEAL[meal]}`); }
-      else { el._close(); onPick && onPick({ food: f, g: lu.qty * ug, unit: lu.unit, qty: lu.qty }); }
+      if (diary) { addEntry(date, meal, f, lu.g, lu.unit, lu.qty); added++; toast(`${f.n} · ${n0(lu.g * f.k / 100)} kcal en ${MEAL[meal]}`); }
+      else { el._close(); onPick && onPick({ food: f, g: lu.g, unit: lu.unit, qty: lu.qty }); }
     }
-    else if (b.dataset.i != null) choose(cur[+b.dataset.i]);
+    else if (b.dataset.i != null) choose(cur[+b.dataset.i], use[+b.dataset.i]);
     else if (b.id === 'pScan') openScanner({ onFood: choose });
     else if (b.id === 'pManual') openFoodForm({ onSaved: choose });
   });

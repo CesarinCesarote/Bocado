@@ -986,6 +986,24 @@ function regress(pts) { // pts [{x(ms), y}] -> pendiente por día
   let nu = 0, de = 0; xs.forEach((x, i) => { nu += (x - mx) * (pts[i].y - my); de += (x - mx) ** 2; });
   return de ? nu / de : null;
 }
+// media de los pesajes de los 7 días que acaban en d, y su fecha media en ms (null si no hay ninguno)
+function weekAvg(W, d) {
+  const a = addD(d, -6), x = W.filter(w => w.d >= a && w.d <= d);
+  return x.length ? { kg: x.reduce((s, w) => s + w.kg, 0) / x.length, x: x.reduce((s, w) => s + dms(w.d), 0) / x.length } : null;
+}
+// cambio de peso entre dos medias de 7 días que no comparten pesajes: un día suelto con más sal o más hidratos no lo decide.
+// La primera media necesita una semana de datos detrás; si no la hay al principio del periodo, empieza más tarde
+function weightChange(W, range) {
+  if (!W.length) return null;
+  const e = W[W.length - 1].d, first = addD(W[0].d, 6), last = addD(e, -7);
+  let s = addD(e, -range); if (s < first) s = first;
+  while (s <= last && !weekAvg(W, s)) s = addD(s, 1);
+  if (s > last) return null;
+  // el tiempo se cuenta entre las fechas reales de los pesajes, no entre los cortes: importa si te pesas pocos días
+  const A = weekAvg(W, s), B = weekAvg(W, e), kg = B.kg - A.kg, days = (B.x - A.x) / 864e5;
+  if (days < 5) return null;
+  return { kg, rate: kg / days * 7, from: s, to: e };
+}
 function rangeDays() {
   const t = today(), from = addD(t, -(pRange - 1)), out = [];
   for (let i = 0; i < pRange; i++) { const d = addD(from, i), o = S.days[d], es = o ? o.e : []; out.push(Object.assign({ d, has: es.length > 0, full: d < t && dayFull(d), G: dayTarget(d) }, sumE(es))); }
@@ -1074,7 +1092,8 @@ function renderProgress() {
   const G = targets();
   const hits = whole.filter(x => Math.abs(x.k - x.G.k) <= x.G.k * 0.1).length;
   const W = sortedW(), Wr = W.filter(w => w.d >= from && w.d <= t);
-  const slope = Wr.length >= 2 ? regress(Wr.map(w => ({ x: dms(w.d), y: w.kg }))) : null;
+  const wa = W.length ? weekAvg(W, W[W.length - 1].d) : null, wc = Wr.length ? weightChange(W, pRange) : null;
+  const sgn = v => { const x = Math.round(v * 10) / 10 || 0; return (x > 0 ? '+' : '') + n1(x); };
   const ad = adaptiveTDEE(), bf = bodyFat();
   let h = `<h1>Progreso</h1><div class="seg" id="pR" style="margin-bottom:14px">${[[7, '7 días'], [30, '30 días'], [90, '90 días'], [365, '1 año']].map(([v, l]) => `<button data-r="${v}" class="${v === pRange ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   h += `<div class="card"><div class="ch-h"><h3>Calorías</h3><span class="sub">${logged.length} de ${pRange} días registrados</span></div>
@@ -1082,11 +1101,12 @@ function renderProgress() {
     <div class="fig" id="figK"></div><div class="leg"><span><i style="background:var(--acc)"></i>kcal consumidas</span><span><i style="background:transparent;border-top:2px dashed #8e8e93;height:0;border-radius:0;width:14px"></i>objetivo</span>${whole.length < logged.length ? '<span><i style="background:var(--acc);opacity:.35"></i>sin completar</span>' : ''}</div>${base ? `<p class="hint">${base}</p>` : ''}</div>`;
   h += `<div class="card"><h3 style="font-size:17px;margin-bottom:12px">Macros: media diaria</h3>${whole.length ? macroBars({ k: 0, p: avg('p'), c: avg('c'), f: avg('f') }, G) : '<p class="mut" style="margin:0;font-size:15px">Todavía no hay días completos en este periodo.</p>'}</div>`;
   h += `<div class="card"><div class="ch-h"><h3>Peso</h3><span class="sub">fuente: tus registros</span></div>
-    <div class="kpis"><div class="kpi"><span>Actual</span><b>${W.length ? n1(W[W.length - 1].kg) + '<small> kg</small>' : '—'}</b></div><div class="kpi"><span>Cambio en el periodo</span><b>${Wr.length >= 2 ? (Wr[Wr.length - 1].kg - Wr[0].kg > 0 ? '+' : '') + n1(Wr[Wr.length - 1].kg - Wr[0].kg) + '<small> kg</small>' : '—'}</b></div><div class="kpi"><span>Tendencia</span><b>${slope != null ? (slope > 0 ? '+' : '') + n1(slope * 7 * 100 / 100) + '<small> kg/sem</small>' : '—'}</b></div></div>
+    <div class="kpis"><div class="kpi"><span>Media de 7 días</span><b>${wa ? n1(wa.kg) + '<small> kg</small>' : '—'}</b></div><div class="kpi"><span>Cambio</span><b>${wc ? sgn(wc.kg) + '<small> kg</small>' : '—'}</b></div><div class="kpi"><span>Ritmo</span><b>${wc ? sgn(wc.rate) + '<small> kg/sem</small>' : '—'}</b></div></div>
+    ${wc ? `<p class="hint" style="margin:0 0 12px">De la media del ${dShort(wc.from)} a la del ${dShort(wc.to)}.</p>` : Wr.length ? '<p class="hint" style="margin:0 0 12px">El cambio y el ritmo aparecen con unas dos semanas de pesajes; antes, los cambios suelen ser agua.</p>' : ''}
     <div class="fig" id="figW"></div><div class="leg"><span><i style="background:#fff"></i>pesajes</span><span><i style="background:var(--acc)"></i>media de 7 días</span></div>
     <div class="srch" style="margin-top:14px"><input id="wKg" inputmode="decimal" placeholder="Peso (kg)" aria-label="Peso en kg"><input id="wD" type="date" value="${t}" max="${t}" aria-label="Fecha" style="max-width:160px"><button class="btn sml" id="wAdd">Guardar</button></div>
     ${W.length ? `<div class="list wl">${W.slice(-5).reverse().map(w => `<div class="it"><span class="grow">${esc(dLabel(w.d))}</span><b>${n1(w.kg)} kg</b><button class="ib xb" data-dw="${w.d}" aria-label="Borrar pesaje">${IC.x}</button></div>`).join('')}</div>` : ''}
-    <p class="hint">Pésate en las mismas condiciones (por la mañana, en ayunas). La media de 7 días es lo que cuenta, no el número de un día.</p></div>`;
+    <p class="hint">Pésate en las mismas condiciones (por la mañana, en ayunas). Un día puede subir o bajar por el agua, la sal o los hidratos: fíjate en la media.</p></div>`;
   if (checkDue(ad)) h += checkCard(ad);
   else {
     const miss = [];
@@ -1106,7 +1126,7 @@ function renderProgress() {
     <p class="hint">${bf ? 'Estimación con la fórmula de la Marina de EE. UU. (cintura, cuello y altura): útil para ver la tendencia, con unos ±3 puntos de error.' : 'Registra cintura (a la altura del ombligo) y cuello para estimar tu % de grasa corporal.'}</p></div>`;
   $('#v-progreso').innerHTML = h;
   mount('figK', el => drawBars(el, days));
-  mount('figW', el => drawLine(el, Wr.map(w => ({ x: dms(w.d), y: w.kg })), dms(from), dms(t), true, ' kg'));
+  mount('figW', el => drawLine(el, Wr.map(w => ({ x: dms(w.d), y: w.kg, a: weekAvg(W, w.d).kg })), dms(from), dms(t), true, ' kg'));
   if (mpts.length) mount('figM', el => drawLine(el, mpts.map(m => ({ x: dms(m.d), y: m[pMeas] })), mpts.length > 1 ? dms(mpts[0].d) : dms(mpts[0].d) - 864e5 * 7, dms(t), false, ' cm'));
 }
 function drawBars(el, days) {
@@ -1131,7 +1151,8 @@ function drawLine(el, pts, x0, x1, avg, unit) {
   const W = el.clientWidth, H = el.clientHeight; if (!W) return;
   if (!pts.length) { el.innerHTML = '<p class="empty" style="padding-top:60px">Sin datos en este periodo</p>'; return; }
   const pl = 36, pr = 8, pt = 10, pb = 20, iw = W - pl - pr, ih = H - pt - pb;
-  let lo = Math.min(...pts.map(p => p.y)), hi = Math.max(...pts.map(p => p.y));
+  const ys = pts.flatMap(p => avg ? [p.y, p.a] : [p.y]);
+  let lo = Math.min(...ys), hi = Math.max(...ys);
   const padY = Math.max((hi - lo) * 0.15, unit === ' kg' ? 0.5 : 1); lo -= padY; hi += padY;
   if (x1 <= x0) x1 = x0 + 864e5;
   const X = v => pl + (v - x0) / (x1 - x0) * iw, Y = v => pt + ih - (v - lo) / (hi - lo) * ih;
@@ -1139,7 +1160,7 @@ function drawLine(el, pts, x0, x1, avg, unit) {
   let s = '';
   for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) s += `<line x1="${pl}" x2="${W - pr}" y1="${Y(v)}" y2="${Y(v)}" stroke="#2c2c2e"/><text x="${pl - 6}" y="${Y(v) + 3.5}" text-anchor="end">${n1(v)}</text>`;
   if (avg) {
-    const a = pts.map(p => { const win = pts.filter(q => q.x <= p.x && q.x > p.x - 7 * 864e5); return { x: p.x, y: win.reduce((s2, q) => s2 + q.y, 0) / win.length }; });
+    const a = pts.map(p => ({ x: p.x, y: p.a }));
     if (a.length > 1) s += `<path d="${a.map((p, i) => (i ? 'L' : 'M') + X(p.x).toFixed(1) + ',' + Y(p.y).toFixed(1)).join('')}" fill="none" stroke="#ff9f0a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
     pts.forEach(p => { s += `<circle cx="${X(p.x)}" cy="${Y(p.y)}" r="3" fill="#fff" opacity=".85"/>`; });
   } else {

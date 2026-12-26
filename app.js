@@ -463,15 +463,57 @@ function bindDiary() {
     noteT = setTimeout(() => { dayObj(d, true).note = val; save(); }, 400);
   });
 }
+const mealOf = (d, m) => (S.days[d] ? S.days[d].e : []).filter(e => e.m === m);
+// comidas distintas apuntadas en `from` en los últimos 60 días, de la más reciente a la más antigua.
+// Las repetidas (mismos alimentos, gramos y valores) salen una sola vez; la propia comida de destino no sale
+function pastMeals(from, d, to) {
+  const seen = new Set(), out = [];
+  for (let i = 0; i < 60 && out.length < 20; i++) {
+    const x = addD(d, -i);
+    if (i === 0 && from === to) continue;
+    const es = mealOf(x, from);
+    if (!es.length) continue;
+    const sig = es.map(e => [e.key, e.n, r1(e.g), r1(e.k), r1(e.p), r1(e.c), r1(e.f)].join('|')).sort().join('\n');
+    if (seen.has(sig)) continue;
+    seen.add(sig); out.push({ d: x, es });
+  }
+  return out;
+}
+function copyMeal(list, d, m) {
+  const add = list.map(e => Object.assign({}, e, { id: uid(), m })), ids = new Set(add.map(e => e.id));
+  dayObj(d, true).e.push(...add); stampTarget(d); save(); renderDiary();
+  toast(`${n0(sumE(add).k)} kcal en ${MEAL[m]}`, 'Deshacer', () => { S.days[d].e = S.days[d].e.filter(e => !ids.has(e.id)); save(); render(); });
+}
+// repetir una comida de otro día o de otro momento (la cena de ayer que hoy es la comida)
+function openCopyMeal(d, m) {
+  let from = pastMeals(m, d, m).length ? m : MEALS.find(([k]) => pastMeals(k, d, m).length)[0], cur = [];
+  const el = sheet({
+    title: 'Copiar en ' + MEAL[m],
+    body: `<div class="seg sm" id="cmF">${MEALS.map(([k, l]) => `<button data-m="${k}">${l}</button>`).join('')}</div><div id="cmL" style="margin-top:14px"></div><p class="hint">Se copia con las mismas cantidades. Después puedes tocar cada alimento para ajustarlas.</p>`
+  });
+  // nombre corto con los gramos, para distinguir dos comidas parecidas
+  const short = e => (e.n.replace(/\s*\([^)]*\)/g, '').trim() || e.n) + (e.src === 'macro' ? '' : ` ${n0(e.g)}\u00a0g`);
+  function draw() {
+    $$('#cmF button', el).forEach(x => x.classList.toggle('on', x.dataset.m === from));
+    cur = pastMeals(from, d, m);
+    $('#cmL', el).innerHTML = cur.length ? `<div class="card list" style="padding-block:2px">${cur.map(({ d: x, es }, i) => {
+      const t = sumE(es);
+      return `<button class="it" data-i="${i}"><div class="grow"><div class="sub">${esc(dLabel(x))}</div><div class="nm" style="font-size:15px;-webkit-line-clamp:4">${esc(es.map(short).join(', '))}</div></div><div class="kc"><b>${n0(t.k)} kcal</b><span class="sub">P ${n0(t.p)} · C ${n0(t.c)} · G ${n0(t.f)}</span></div></button>`;
+    }).join('')}</div>` : `<p class="empty">Nada apuntado en ${MEAL[from]} en los últimos 60 días.</p>`;
+  }
+  el.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b || !el.contains(b)) return;
+    if (b.dataset.m) { from = b.dataset.m; draw(); }
+    else if (b.dataset.i != null) { el._close(); copyMeal(cur[+b.dataset.i].es, d, m); }
+  });
+  draw();
+}
 function mealMenu(m) {
   const d = curDay, es = (S.days[d] ? S.days[d].e : []).filter(e => e.m === m);
-  const items = [['Añadir macros rápidas', () => openMacroForm({ date: d, meal: m })], ['Copiar de ' + (d === today() ? 'ayer' : 'el día anterior'), () => {
-    const prev = (S.days[addD(d, -1)] ? S.days[addD(d, -1)].e : []).filter(e => e.m === m);
-    if (!prev.length) { toast('No hay nada en ' + MEAL[m] + ' el día anterior'); return; }
-    const o = dayObj(d, true);
-    prev.forEach(e => o.e.push(Object.assign({}, e, { id: uid() })));
-    stampTarget(d); save(); renderDiary(); toast(prev.length + (prev.length === 1 ? ' alimento copiado' : ' alimentos copiados'));
-  }]];
+  const items = [['Añadir macros rápidas', () => openMacroForm({ date: d, meal: m })]];
+  const y = addD(d, -1), prev = mealOf(y, m);
+  if (prev.length) items.push([`Copiar de ${d === today() ? 'ayer' : 'el día anterior'} · ${n0(sumE(prev).k)} kcal`, () => copyMeal(prev, d, m)]);
+  if (MEALS.some(([k]) => pastMeals(k, d, m).length)) items.push(['Copiar otra comida…', () => openCopyMeal(d, m)]);
   if (es.length) {
     items.push(['Guardar como receta', () => openRecipe(null, { n: MEAL[m] + ' habitual', items: es.map(e => ({ key: e.key, n: e.n, g: e.g, k: e.k, p: e.p, c: e.c, f: e.f })) })]);
     items.push(['Vaciar ' + MEAL[m].toLowerCase(), () => {

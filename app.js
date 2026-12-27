@@ -103,6 +103,22 @@ function stampTarget(d) { const o = S.days[d]; if (!o) return; if (d >= today() 
 /* ---------- alimentos ---------- */
 const BASE = (window.BOCADO_FOODS || []).map(a => ({ key: 'b:' + a[0], n: a[0], b: '', k: a[1], p: a[2], c: a[3], f: a[4], u: a[5] || [], src: 'base' }));
 const BASE_MAP = new Map(BASE.map(f => [f.key, f]));
+// alimentos de la base que están en crudo y cocinado («Arroz blanco (crudo)» y «(cocido)»): el mismo peso cambia hasta 3 veces las kcal
+const TWINS = new Map();
+{
+  const by = new Map();
+  for (const f of BASE) {
+    const m = f.n.match(/^(.*?) \(((?:crud|sec)[oa]s?|cocid[oa]s?|a la plancha)\)$/); if (!m) continue;
+    const o = by.get(m[1]) || {}; o[/^(crud|sec)/.test(m[2]) ? 'raw' : 'done'] = { key: f.key, l: m[2][0].toUpperCase() + m[2].slice(1) }; by.set(m[1], o);
+  }
+  for (const o of by.values()) if (o.raw && o.done) { TWINS.set(o.raw.key, o); TWINS.set(o.done.key, o); }
+}
+const RAWW = /\b(crud|sec)[oa]s?\b|\ben seco\b/, DONEW = /\b(cocid|hervid|cocinad|asad|escurrid)[oa]s?\b|\bplancha\b|\bhorno\b|\bal vapor\b|\bde (bote|tarro)\b/;
+const saidState = t => { const n = norm(t), a = RAWW.test(n), b = DONEW.test(n); return a === b ? (a ? 'both' : null) : a ? 'raw' : 'done'; };
+const twinKey = key => { const o = TWINS.get(key); return o ? (o.raw.key === key ? o.done.key : o.raw.key) : null; };
+// hay que preguntar si lo pesó crudo o cocinado: no lo ha dicho y sus recientes no lo aclaran
+const askState = (key, said) => TWINS.has(key) && !saidState(said) && !(lastUse(key) && !lastUse(twinKey(key)));
+const stateSeg = (key, attr) => { const o = TWINS.get(key); return [o.raw, o.done].map(x => `<button ${attr} data-st="${esc(x.key)}" class="${x.key === key ? 'on' : ''}" aria-pressed="${x.key === key}">${esc(x.l)}</button>`).join(''); };
 const snap = f => ({ key: f.key, n: f.n, b: f.b || '', k: +f.k || 0, p: +f.p || 0, c: +f.c || 0, f: +f.f || 0, u: f.u || [], src: f.src, bc: f.bc || '', inc: !!f.inc, fix: f.fix || null, ...(f.cv ? { cv: f.cv } : {}) });
 function recipeFood(r) {
   let g = 0, K = 0, P = 0, C = 0, F = 0;
@@ -705,10 +721,13 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
   if (!units.some(u => u[0] === unit)) { unit = 'g'; qty = entry ? entry.g : init ? init.g : 100; }
   const diary = mode === 'diary';
   const canFix = food.src !== 'receta';
+  const per = () => `Por 100 g: ${n0(food.k)} kcal · P ${n1(food.p)} · C ${n1(food.c)} · G ${n1(food.f)}`;
+  const orig = food; // al volver al estado de partida se conservan los valores con los que se guardó
   const el = sheet({
     title: entry ? 'Editar' : 'Cantidad', left: 'Cancelar', right: entry ? 'Guardar' : 'Añadir',
     onRight: close => submit(close),
-    body: `<div class="qhead"><h3>${esc(food.n)}</h3><div class="sub">${srcBadge(food)} ${food.b ? esc(food.b) : ''}${food.bc ? ' · ' + esc(food.bc) : ''}${food.inc ? ' <span class="badge warn">macros incompletos</span>' : ''}</div></div>
+    body: `<div class="qhead"><h3 id="qN">${esc(food.n)}</h3><div class="sub">${srcBadge(food)} ${food.b ? esc(food.b) : ''}${food.bc ? ' · ' + esc(food.bc) : ''}${food.inc ? ' <span class="badge warn">macros incompletos</span>' : ''}</div></div>
+      ${TWINS.has(food.key) ? `<label class="lbl">¿Cómo estaba al pesarlo?</label><div class="seg" id="qSt">${stateSeg(food.key, '')}</div>` : ''}
       <div class="qbig"><b id="qK">0</b><span class="mut">kcal</span></div>
       <div class="pills"><div class="pill"><span>Proteína</span><b id="qP" style="color:var(--P)">0</b> g</div><div class="pill"><span>Carbohidratos</span><b id="qC" style="color:var(--C)">0</b> g</div><div class="pill"><span>Grasa</span><b id="qF" style="color:var(--F)">0</b> g</div></div>
       <div class="qin"><input id="qQ" inputmode="decimal" value="${inv(qty)}" aria-label="Cantidad"><select id="qU" aria-label="Unidad">${units.map(([l, g]) => `<option value="${esc(l)}"${l === unit ? ' selected' : ''}>${l === 'g' ? 'gramos' : esc(l) + ' (' + n0(g) + ' g)'}</option>`).join('')}</select></div>
@@ -716,7 +735,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
       <button class="lnk b" id="qUW" hidden style="padding:6px 0;text-align:left"></button>
       <div class="qchips" id="qCh"></div>
       ${diary ? `<label class="lbl">Comida</label><div class="seg sm" id="qM">${MEALS.map(([k, l]) => `<button data-m="${k}" class="${k === meal ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
-      <p class="per">Por 100 g: ${n0(food.k)} kcal · P ${n1(food.p)} · C ${n1(food.c)} · G ${n1(food.f)}</p>
+      <p class="per" id="qPer">${per()}</p>
       ${food.fix ? `<p class="hint w">${fixNote(food)}</p>` : ''}
       <div class="qrow"><button class="btn sec" id="qFav">${isFav(food.key) ? IC.starOn + ' Favorito' : IC.star + ' Favorito'}</button>${canFix ? `<button class="btn sec" id="qFix">${food.src === 'mio' ? 'Editar valores' : 'Corregir valores'}</button>` : ''}</div>
       <button class="btn" id="qOk">${entry ? 'Guardar cambios' : diary ? 'Añadir a ' + MEAL[meal] : mode === 'pick' ? 'Usar esta cantidad' : 'Añadir ingrediente'}</button>
@@ -741,6 +760,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
     if (!diary) { close(); onDone && onDone({ food, g, unit: u, qty: q }); return; }
     if (entry) {
       Object.assign(entry, { g, unit: u, qty: q, m: meal });
+      if (food.key !== entry.key) Object.assign(entry, { key: food.key, n: food.n, b: food.b || '', k: food.k, p: food.p, c: food.c, f: food.f, src: food.src });
       pushRecent(food, u, q); stampTarget(date); save();
     } else addEntry(date, meal, food, g, u, q);
     close(); onDone && onDone({ meal, g });
@@ -749,6 +769,13 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
     const b = e.target.closest('button');
     if (!b || !el.contains(b)) return;
     if (b.dataset.v) { $('#qQ', el).value = inv(+b.dataset.v); upd(); }
+    else if (b.dataset.st) {
+      food = b.dataset.st === orig.key ? orig : getFood(b.dataset.st);
+      $$('#qSt button', el).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+      $('#qN', el).textContent = food.n; $('#qPer', el).textContent = per();
+      $('#qFav', el).innerHTML = (isFav(food.key) ? IC.starOn : IC.star) + ' Favorito';
+      upd();
+    }
     else if (b.dataset.m) { meal = b.dataset.m; $$('#qM button', el).forEach(x => x.classList.toggle('on', x === b)); if (!entry) $('#qOk', el).textContent = 'Añadir a ' + MEAL[meal]; }
     else if (b.id === 'qOk') submit(el._close);
     else if (b.id === 'qFav') { toggleFav(food); b.innerHTML = isFav(food.key) ? IC.starOn + ' Favorito' : IC.star + ' Favorito'; }
@@ -999,7 +1026,7 @@ function openRecipe(r, seed) {
     else if (b.dataset.i != null) {
       const i = +b.dataset.i, it = R.items[i];
       actions(it.n, [
-        ['Cambiar cantidad', () => openQty({ food: Object.assign({ u: [], src: 'mio' }, getFood(it.key) || {}, { key: it.key, n: it.n, k: it.k, p: it.p, c: it.c, f: it.f }), mode: 'recipe', entry: null, onDone: ({ g }) => { it.g = g; draw(); } })],
+        ['Cambiar cantidad', () => openQty({ food: Object.assign({ u: [], src: 'mio' }, getFood(it.key) || {}, { key: it.key, n: it.n, k: it.k, p: it.p, c: it.c, f: it.f }), mode: 'recipe', entry: null, onDone: ({ g, food: f }) => { it.g = g; if (f.key !== it.key) Object.assign(it, { key: f.key, n: f.n, k: f.k, p: f.p, c: f.c, f: f.f }); draw(); } })],
         ['Quitar', () => { R.items.splice(i, 1); draw(); }, true]
       ]);
     }
@@ -1500,7 +1527,10 @@ function matchFood(name) {
     const sc = hit * 20 - hay.length / 15 - i / 400 + (lastUse(f.key) ? 6 : 0) + (f.src !== 'base' ? 2 : 0) + (st(f) ? 4 : 0);
     if (sc > bs) { bs = sc; best = { food: f, sure: hit === ws.length, hit }; }
   });
-  if (best && !lastUse(best.food.key) && hits.some(([f, h]) => f !== best.food && h === best.hit && st(f) === st(best.food) && Math.abs(f.k - best.food.k) > 25)) best.sure = false;
+  // amb: se parece igual a otro alimento distinto, sin contar el mismo en crudo o cocinado (eso se pregunta aparte)
+  const rival = best && !lastUse(best.food.key) ? hits.filter(([f, h]) => f !== best.food && h === best.hit && st(f) === st(best.food) && Math.abs(f.k - best.food.k) > 25) : [];
+  if (best) best.amb = best.hit < ws.length || rival.some(([f]) => f.key !== twinKey(best.food.key));
+  if (rival.length) best.sure = false;
   if (best && !best.sure && vars.length > 1 && bs < 20 * Math.ceil(vars.length / 2)) return null;
   return best;
 }
@@ -1610,7 +1640,10 @@ function localParse(text) {
     if (!seg) continue;
     const r = matchFood(seg);
     if (!r) { missing.push(seg); continue; }
-    const f = r.food;
+    let f = r.food;
+    // «arroz hervido», «pechuga al horno»: el estado que ha dicho manda sobre el parecido del nombre
+    const tw = TWINS.get(f.key), ss = saidState(seg);
+    if (tw && tw[ss]) f = getFood(tw[ss].key);
     let unit = 'g', q = grams, g = grams, est = false;
     if (g == null) {
       const u = unitGrams(f, unitW) || (qty != null && !unitW && f.u && f.u.length ? unitsOf(f)[0] : null);
@@ -1625,7 +1658,7 @@ function localParse(text) {
         else { unit = 'g'; q = 100 * (qty || 1); g = q; est = true; }
       }
     }
-    items.push({ food: snap(f), g, unit, qty: q, m: meal || autoMeal(), est: est || !r.sure, said: seg });
+    items.push({ food: snap(f), g, unit, qty: q, m: meal || autoMeal(), est: est || !r.sure, said: seg, ...(askState(f.key, seg) ? { st: 1, eq: est || r.amb } : {}) });
   }
   return { items, missing, date: ayer ? addD(today(), -1) : today(), meal };
 }
@@ -1675,7 +1708,7 @@ En "respuesta" escribe una frase corta en español; no repitas la lista de alime
       f = { key: 'ia:' + norm(it.nombre).replace(/[^a-z0-9]+/g, '-'), n: it.nombre, b: '', k: ck.k, p: +it.prot_100g || 0, c: +it.carb_100g || 0, f: +it.grasa_100g || 0, u: [], src: 'ia' };
     }
     const m = MEAL[it.comida] ? it.comida : autoMeal();
-    items.push({ food: snap(f), g, unit: 'g', qty: g, m, est: !it.seguro || f.src === 'ia', said: it.cantidad || '' });
+    items.push({ food: snap(f), g, unit: 'g', qty: g, m, est: !it.seguro || f.src === 'ia', said: it.cantidad || '', ...(!img && askState(f.key, text) ? { st: 1, eq: !it.seguro } : {}) });
   }
   const okD = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x) && x <= today();
   const ops = (inp.macros || []).filter(o => ['sumar', 'restar', 'fijar'].includes(o.accion) && okD(o.fecha)).map(o => {
@@ -1787,7 +1820,7 @@ function propCard(msg) {
   const P = msg.prop, live = P.status === 'pending';
   const T = sumE(P.items.map(it => ({ g: it.g, k: it.food.k, p: it.food.p, c: it.food.c, f: it.food.f })));
   let h = `<div class="prop${live ? '' : ' done'}"><div class="prop-h">${P.items.length || (P.missing || []).length ? (P.date === today() ? 'Hoy' : esc(dLabel(P.date))) + ' · ' : ''}${P.status === 'added' ? 'aplicado' : P.status === 'discarded' ? 'descartado' : 'revisa y confirma'}</div>`;
-  h += P.items.map((it, i) => `<button class="it pi" data-pm="${esc(msg.id)}" data-pi="${i}"${live ? '' : ' disabled'}><div class="grow"><div class="nm">${esc(it.food.n)}</div><div class="sub"><span class="mtag">${MEAL[it.m]}</span> ${it.unit !== 'g' ? n1(it.qty) + ' ' + esc(it.unit) + ' · ' : ''}${n0(it.g)} g ${srcBadge(it.food)}${it.est && live ? ' <span class="badge warn">revisa</span>' : ''}</div></div><div class="kc"><b>${n0(it.g * it.food.k / 100)}</b><span class="sub">kcal</span></div></button>`).join('');
+  h += P.items.map((it, i) => `<button class="it pi" data-pm="${esc(msg.id)}" data-pi="${i}"${live ? '' : ' disabled'}><div class="grow"><div class="nm">${esc(it.food.n)}</div><div class="sub"><span class="mtag">${MEAL[it.m]}</span> ${it.unit !== 'g' ? n1(it.qty) + ' ' + esc(it.unit) + ' · ' : ''}${n0(it.g)} g ${srcBadge(it.food)}${it.est && live ? ' <span class="badge warn">revisa</span>' : ''}</div></div><div class="kc"><b>${n0(it.g * it.food.k / 100)}</b><span class="sub">kcal</span></div></button>${live && it.st && TWINS.has(it.food.key) ? `<div class="pst"><span class="sub">¿Cómo lo pesaste?</span><div class="seg sm">${stateSeg(it.food.key, `data-pm="${esc(msg.id)}" data-si="${i}"`)}</div></div>` : ''}`).join('');
   h += (P.missing || []).map((t, i) => `<div class="it pi"><div class="grow"><div class="nm">«${esc(t)}»</div><div class="sub">No lo encuentro en tus alimentos</div></div>${live ? `<button class="lnk b" data-ps="${esc(msg.id)}" data-mi="${i}">Buscar</button>` : ''}</div>`).join('');
   if (P.items.length) h += `<div class="prop-t"><b>${n0(T.k)} kcal</b><span class="sub">P ${n0(T.p)} · C ${n0(T.c)} · G ${n0(T.f)} g</span></div>`;
   const ops = P.ops || [];
@@ -1815,8 +1848,8 @@ function grow(ta) { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scro
 function propItemMenu(msg, i) {
   const P = msg.prop, it = P.items[i];
   actions(it.food.n, [
-    ['Cambiar cantidad', () => openQty({ food: getFood(it.food.key) || it.food, mode: 'pick', init: { unit: it.unit, qty: it.qty, g: it.g }, onDone: r => { Object.assign(it, { g: r.g, unit: r.unit || 'g', qty: r.qty != null ? r.qty : r.g, est: false }); save(); renderChat(); } })],
-    ['Cambiar alimento', () => openPicker({ mode: 'pick', onPick: r => { Object.assign(it, { food: snap(r.food), g: r.g, unit: r.unit || 'g', qty: r.qty != null ? r.qty : r.g, est: false }); save(); renderChat(); } })],
+    ['Cambiar cantidad', () => openQty({ food: getFood(it.food.key) || it.food, mode: 'pick', init: { unit: it.unit, qty: it.qty, g: it.g }, onDone: r => { if (r.food.key !== it.food.key) it.food = snap(r.food); delete it.st; Object.assign(it, { g: r.g, unit: r.unit || 'g', qty: r.qty != null ? r.qty : r.g, est: false }); save(); renderChat(); } })],
+    ['Cambiar alimento', () => openPicker({ mode: 'pick', onPick: r => { delete it.st; Object.assign(it, { food: snap(r.food), g: r.g, unit: r.unit || 'g', qty: r.qty != null ? r.qty : r.g, est: false }); save(); renderChat(); } })],
     ['Cambiar comida (' + MEAL[it.m] + ')', () => actions('Mover a', MEALS.map(([k, l]) => [l, () => { it.m = k; save(); renderChat(); }]))],
     ['Quitar', () => { P.items.splice(i, 1); save(); renderChat(); }, true]
   ]);
@@ -1848,6 +1881,10 @@ function bindChat() {
       renderChat();
     }
     else if (b.dataset.pd) { const m = find(b.dataset.pd); if (m) { m.prop.status = 'discarded'; save(); renderChat(); } }
+    else if (b.dataset.si != null) {
+      const m = find(b.dataset.pm), it = m && m.prop.status === 'pending' && m.prop.items[+b.dataset.si], f = getFood(b.dataset.st);
+      if (it && f) { const y = window.scrollY; it.food = snap(f); it.est = !!it.eq; save(); renderChat(); requestAnimationFrame(() => window.scrollTo(0, y)); }
+    }
     else if (b.dataset.pi != null) { const m = find(b.dataset.pm); if (m && m.prop.status === 'pending') propItemMenu(m, +b.dataset.pi); }
     else if (b.dataset.ps) {
       const m = find(b.dataset.ps), i = +b.dataset.mi; if (!m) return;

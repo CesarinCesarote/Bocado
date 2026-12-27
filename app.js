@@ -1600,8 +1600,9 @@ function parseMacroMsg(text) {
     if (m) { v[key] = +m[1]; found++; n = n.replace(m[0], ' '); }
   }
   if (!found) {
-    const cm = [...n.matchAll(/(?:^|\s)([pcg])\s*(\d+(?:\.\d+)?)(?=\s)|(?:^|\s)(\d+(?:\.\d+)?)\s*([pcg])(?=\s)/g)];
-    if (cm.length >= 2) cm.forEach(m => { const key = { p: 'p', c: 'c', g: 'f' }[m[1] || m[4]]; if (v[key] == null) { v[key] = +(m[2] || m[3]); found++; } });
+    const cm = [...n.matchAll(/(?:^|\s)([pcg])\s*(\d+(?:\.\d+)?)(?=\s)|(?:^|\s)(\d+(?:\.\d+)?)\s*([pcg])(?=\s)(?!\s+del?\s)/g)];
+    // «200 g de arroz y 150 g de pollo» son gramos, no grasa: hacen falta dos letras distintas
+    if (new Set(cm.map(m => m[1] || m[4])).size >= 2) cm.forEach(m => { const key = { p: 'p', c: 'c', g: 'f' }[m[1] || m[4]]; if (v[key] == null) { v[key] = +(m[2] || m[3]); found++; } });
   }
   if (!found) return null;
   const act = /(rest|quita|elimina|menos|descuent)/.test(t) ? 'restar'

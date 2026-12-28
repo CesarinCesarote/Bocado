@@ -176,23 +176,53 @@ function mealHabits(m, date) {
 // unidades del alimento con los pesos que haya guardado el usuario («mi plátano pesa 135 g»)
 const unitsOf = food => (food.u || []).map(([l, g]) => [l, (S.unitW && S.unitW[food.key] && S.unitW[food.key][l]) || g]);
 function setUnitW(key, label, g) { S.unitW = S.unitW || {}; (S.unitW[key] = S.unitW[key] || {})[label] = g; save(); }
+// singular y plural de una palabra ya normalizada: «huevos» -> huevo, «tomates» -> tomate, «nuez» <-> «nueces»
+function wordForms(w) {
+  const o = [w];
+  if (w.length > 3 && w.endsWith('s')) o.push(w.slice(0, -1));
+  if (w.length > 4 && w.endsWith('es')) o.push(w.slice(0, -2));
+  if (w.length > 4 && w.endsWith('ces')) o.push(w.slice(0, -3) + 'z');
+  if (w.length > 3 && w.endsWith('z')) o.push(w.slice(0, -1) + 'ces');
+  return o;
+}
+// ¿se escribe `w` como el principio de `t` salvo una errata (letra de más, de menos, cambiada o dos bailadas)?
+function nearWord(w, t) {
+  if (w.length < 5 || t.length < 4) return false;
+  let i = 0; while (i < w.length && w[i] === t[i]) i++;
+  const a = w.slice(i), b = t.slice(i);
+  return b.startsWith(a.slice(1)) || b.slice(1).startsWith(a) || b.slice(1).startsWith(a.slice(1)) || (a.length > 1 && b.startsWith(a[1] + a[0] + a.slice(2)));
+}
+// Primero busca lo escrito, en singular o plural. Solo si no hay nada, admite una errata por palabra
+// (o la marca escrita junta, «cocacola») y lo avisa con out.fuzzy
 function localSearch(q, noRecipes) {
-  const words = norm(q).split(/\s+/).filter(Boolean);
+  const all = norm(q).split(/\s+/).filter(Boolean), main = all.filter(w => !STOP.has(w)), words = (main.length ? main : all).map(wordForms);
   if (!words.length) return [];
   const pool = [...(noRecipes ? [] : S.recipes.map(recipeFood)), ...S.foods, ...Object.values(S.off), ...BASE];
-  const seen = new Set(), out = [];
-  for (const f of pool) {
-    if (seen.has(f.key)) continue;
-    const hay = norm(f.n + ' ' + (f.b || ''));
-    if (!words.every(w => hay.includes(w))) continue;
-    seen.add(f.key);
-    let sc = 0;
-    if (norm(f.n).startsWith(words[0])) sc -= 2;
-    if (f.src !== 'base') sc -= 1;
-    if (lastUse(f.key)) sc -= 3;
-    out.push([sc, out.length, f]);
-  }
-  return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 40).map(x => x[2]);
+  const toks = s => s.split(/[^a-z0-9]+/).filter(Boolean);
+  // lo escrito vale en cualquier parte del nombre; las otras formas, solo a principio de palabra (y entera si es corta: «sal» no es salmón)
+  const formIn = (ts, v) => ts.some(t => v.length > 3 ? t.startsWith(v) : t === v);
+  const hits = (hay, ts, vs) => hay.includes(vs[0]) || vs.slice(1).some(v => formIn(ts, v));
+  const near = (hay, ts, vs) => hits(hay, ts, vs) || (vs[0].length > 4 && ts.join('').includes(vs[0])) || vs.some(v => ts.some(t => nearWord(v, t)));
+  const run = test => {
+    const seen = new Set(), out = [];
+    for (const f of pool) {
+      if (seen.has(f.key)) continue;
+      const hay = norm(f.n + ' ' + (f.b || '')), ts = toks(hay);
+      if (!words.every(vs => test(hay, ts, vs))) continue;
+      seen.add(f.key);
+      let sc = 0;
+      if (words[0].some(v => ts.length && (v.length > 3 || v === words[0][0] ? norm(f.n).startsWith(v) : ts[0] === v))) sc -= 2;
+      if (f.src !== 'base') sc -= 1;
+      if (lastUse(f.key)) sc -= 3;
+      out.push([sc, out.length, f]);
+    }
+    return out.sort((a, b) => a[0] - b[0] || a[1] - b[1]).slice(0, 40).map(x => x[2]);
+  };
+  const out = run(hits);
+  if (out.length) return out;
+  const alt = run(near).slice(0, 8);
+  alt.fuzzy = alt.length > 0;
+  return alt;
 }
 
 /* ---------- control de calidad de los datos ---------- */
@@ -654,7 +684,7 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
   function drawSearch(online, state) {
     const loc = localSearch(q, mode === 'recipe');
     cur = loc.concat(online || []); use = [];
-    let h = loc.length ? `<div class="card list" style="padding-block:2px">${listHTML(loc, true)}</div>` : '';
+    let h = loc.length ? `${loc.fuzzy ? '<div class="sect" style="margin-top:4px">Quizá buscabas</div>' : ''}<div class="card list" style="padding-block:2px">${listHTML(loc, true)}</div>` : '';
     h += `<div class="sect">Open Food Facts · productos en España ${state === 'load' ? '<i class="spin"></i>' : ''}</div>`;
     if (state === 'err') h += '<p class="empty">Sin conexión con Open Food Facts. Prueba a escanear el código o añádelo a mano.</p>';
     else if (state === 'short') h += '<p class="empty">Escribe al menos 3 letras para buscar productos.</p>';

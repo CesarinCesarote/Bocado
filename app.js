@@ -738,6 +738,31 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
   return el;
 }
 
+/* ---------- RESTAR PLATO O SOBRAS ---------- */
+// Peso neto = lo que marca la báscula − plato, olla, hueso o lo que ha sobrado. Solo ayuda a rellenar los gramos: no se guarda.
+// `open()` da el peso de partida (o 0) y `set(g)` recibe el neto, o null si la resta no sale
+const tareHTML = (label, ph) => `<button class="lnk b tareb" aria-expanded="false">${label}</button><div class="tare" hidden><div class="grid2"><div><label class="lbl" for="trA">Peso total (g)</label><input id="trA" inputmode="decimal"></div><div><label class="lbl" for="trB">${ph} (g)</label><input id="trB" inputmode="decimal"></div></div><p class="hint" aria-live="polite"></p></div>`;
+function bindTare(root, open, set) {
+  const btn = $('.tareb', root), box = $('.tare', root), a = $('#trA', root), b = $('#trB', root), msg = $('.hint', box);
+  const hide = () => { box.hidden = true; btn.setAttribute('aria-expanded', 'false'); };
+  btn.addEventListener('click', () => {
+    if (!box.hidden) { hide(); return; }
+    const g = open();
+    a.value = g > 0 ? inv(g) : ''; b.value = ''; msg.className = 'hint'; msg.textContent = 'Escribe los dos pesos y calculo la diferencia.';
+    box.hidden = false; btn.setAttribute('aria-expanded', 'true'); (g > 0 ? b : a).focus();
+  });
+  const calc = () => {
+    const x = num(a.value), y = num(b.value);
+    if (!(x > 0) || !(y >= 0)) { msg.className = 'hint'; msg.textContent = 'Escribe los dos pesos y calculo la diferencia.'; if (x > 0) set(x); return; }
+    const net = Math.round((x - y) * 10) / 10, ok = net > 0;
+    msg.className = ok ? 'hint' : 'hint w';
+    msg.textContent = ok ? `${inv(x)} − ${inv(y)} = ${inv(net)} g` : 'Lo que restas pesa igual o más que el total: revisa los números.';
+    set(ok ? net : null);
+  };
+  a.addEventListener('input', calc); b.addEventListener('input', calc);
+  return hide;
+}
+
 /* ---------- CANTIDAD ---------- */
 function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry = null, init = null, onDone }) {
   const units = [['g', 1], ...unitsOf(food)];
@@ -763,6 +788,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
       <div class="qin"><input id="qQ" inputmode="decimal" value="${inv(qty)}" aria-label="Cantidad"><select id="qU" aria-label="Unidad">${units.map(([l, g]) => `<option value="${esc(l)}"${l === unit ? ' selected' : ''}>${l === 'g' ? 'gramos' : esc(l) + ' (' + n0(g) + ' g)'}</option>`).join('')}</select></div>
       <div class="wrow"><label for="qG">o pon el peso exacto:</label><input id="qG" inputmode="decimal" aria-label="Peso en gramos"><span class="mut">g</span></div>
       <button class="lnk b" id="qUW" hidden style="padding:6px 0;text-align:left"></button>
+      ${tareHTML('Restar plato, hueso o sobras', 'Plato o sobras')}
       <div class="qchips" id="qCh"></div>
       ${diary ? `<label class="lbl">Comida</label><div class="seg sm" id="qM">${MEALS.map(([k, l]) => `<button data-m="${k}" class="${k === meal ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
       <p class="per" id="qPer">${per()}</p>
@@ -798,7 +824,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
   el.addEventListener('click', e => {
     const b = e.target.closest('button');
     if (!b || !el.contains(b)) return;
-    if (b.dataset.v) { $('#qQ', el).value = inv(+b.dataset.v); upd(); }
+    if (b.dataset.v) { hideTare(); $('#qQ', el).value = inv(+b.dataset.v); upd(); }
     else if (b.dataset.st) {
       food = b.dataset.st === orig.key ? orig : getFood(b.dataset.st);
       $$('#qSt button', el).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
@@ -822,17 +848,20 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
       toast('Eliminado', 'Deshacer', () => { o.e.splice(idx, 0, entry); save(); render(); });
     }
   });
-  $('#qQ', el).addEventListener('input', () => { prevU = null; $('#qUW', el).hidden = true; upd(); });
+  $('#qQ', el).addEventListener('input', () => { hideTare(); prevU = null; $('#qUW', el).hidden = true; upd(); });
   $('#qG', el).addEventListener('focus', e => e.target.select());
-  $('#qG', el).addEventListener('input', e => {
-    const g = num(e.target.value), sel = $('#qU', el);
+  // pasa a gramos; si venía de otra unidad («1 pieza»), ofrece guardar lo que pesa
+  const setG = g => {
+    const sel = $('#qU', el);
     if (sel.value !== 'g') { prevU = sel.value; prevQ = num($('#qQ', el).value) || 1; sel.value = 'g'; }
     $('#qQ', el).value = isFinite(g) && g > 0 ? inv(g) : '';
     const b = $('#qUW', el);
     if (prevU && g > 0) { b.hidden = false; b.textContent = `Guardar ${inv(Math.round(g / prevQ))} g como peso de 1 ${prevU}`; }
     else b.hidden = true;
     upd();
-  });
+  };
+  $('#qG', el).addEventListener('input', e => { hideTare(); setG(num(e.target.value)); });
+  const hideTare = bindTare(el, () => $('#qU', el).value === 'g' ? Math.round(grams() * 10) / 10 : 0, setG); // «1 pieza» es un peso estimado, no de báscula
   $('#qUW', el).addEventListener('click', () => {
     const g = num($('#qG', el).value); if (!(g > 0) || !prevU) return;
     const per = Math.round(g / prevQ);
@@ -843,6 +872,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
   });
   $('#qQ', el).addEventListener('focus', e => e.target.select());
   $('#qU', el).addEventListener('change', e => {
+    hideTare();
     const g = grams.call(null);
     const nu = units.find(x => x[0] === e.target.value);
     // mantiene los gramos al cambiar de unidad cuando tiene sentido
@@ -1030,12 +1060,15 @@ function openRecipe(r, seed) {
       <label class="lbl">Ingredientes (peso en crudo)</label>
       <div class="card list" style="padding-block:4px">${R.items.map((it, i) => `<button class="it" data-i="${i}"><div class="grow"><div class="nm">${esc(it.n)}</div><div class="sub">${n0(it.g)} g</div></div><b>${n0(it.g * it.k / 100)} kcal</b></button>`).join('')}<button class="lnk b" id="rcAdd" style="padding:8px 0">+ Añadir ingrediente</button></div>
       <div class="grid2"><div><label class="lbl" for="rcT">Peso final cocinado (g)</label><input id="rcT" inputmode="decimal" value="${R.total > 0 ? inv(R.total) : ''}"></div><div><label class="lbl" for="rcS">Raciones</label><input id="rcS" inputmode="decimal" value="${inv(R.serv)}"></div></div>
+      ${tareHTML('Restar el peso de la olla', 'Olla vacía')}
       <p class="hint">Pesa la receta ya cocinada si pierde o gana agua (arroz, pasta, carne). Si lo dejas vacío, uso la suma de ingredientes.</p>
       <div class="card" id="rcTot" style="margin-top:14px"></div>
       <button class="btn" id="rcOk">Guardar receta</button>
       ${isNew ? '' : '<button class="btn danger" id="rcDel">Eliminar receta</button>'}`;
     totals();
+    hideTare = bindTare(B, () => R.total || 0, g => { R.total = g; $('#rcT', el).value = g ? inv(g) : ''; totals(); });
   }
+  let hideTare;
   function submit(close) {
     R.n = $('#rcN', el).value.trim();
     if (!R.n) { toast('Ponle un nombre'); return; }
@@ -1047,7 +1080,7 @@ function openRecipe(r, seed) {
   }
   el.addEventListener('input', e => {
     if (e.target.id === 'rcN') R.n = e.target.value;
-    if (e.target.id === 'rcT') { const v = num(e.target.value); R.total = v > 0 ? v : null; totals(); }
+    if (e.target.id === 'rcT') { hideTare(); const v = num(e.target.value); R.total = v > 0 ? v : null; totals(); }
     if (e.target.id === 'rcS') { const v = num(e.target.value); R.serv = v > 0 ? v : 1; totals(); }
   });
   el.addEventListener('click', async e => {

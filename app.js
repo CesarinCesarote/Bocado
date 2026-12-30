@@ -887,7 +887,10 @@ function openFoodForm({ food = null, prefill = {}, onSaved } = {}) {
   const editing = food && food.src === 'mio';
   const f = Object.assign({ n: '', b: '', bc: '', k: '', p: '', c: '', f: '' }, food ? snap(food) : {}, prefill);
   const ser = (f.u || []).find(u => u[0] === 'ración');
-  const v = x => x === '' || x == null ? '' : inv(x);
+  // Cada valor recuerda la cifra exacta y la base en que está escrita ('100' o 'rac'); al cambiar de base se convierte.
+  // En un alimento nuevo no: lo que se teclea es la etiqueta tal cual y el botón solo dice cómo leerla
+  const NF = { k: '#fK', p: '#fP', c: '#fC', f: '#fF' }, loaded = !!food || f.k !== '';
+  const src = Object.fromEntries(Object.keys(NF).map(x => [x, { v: f[x] === '' || f[x] == null ? null : +f[x], b: '100' }]));
   const el = sheet({
     title: editing ? 'Editar alimento' : food ? 'Corregir valores' : 'Nuevo alimento', right: 'Guardar', onRight: close => submit(close),
     body: `${food && !editing ? '<p class="hint" style="margin-top:0">Se guardará como alimento tuyo y tendrá prioridad sobre el original al buscar o escanear.</p>' : ''}
@@ -896,29 +899,59 @@ function openFoodForm({ food = null, prefill = {}, onSaved } = {}) {
       <label class="lbl">Valores nutricionales</label>
       <div class="seg" id="fBase"><button data-b="100" class="on">Por 100 g / ml</button><button data-b="rac">Por ración</button></div>
       <div id="fRacW" hidden><label class="lbl" for="fRac">Gramos de una ración</label><input id="fRac" inputmode="decimal" value="${ser ? inv(ser[1]) : ''}" placeholder="Ej.: 30"></div>
-      <div class="grid4" style="margin-top:12px"><div><label class="lbl" for="fK">kcal</label><input id="fK" inputmode="decimal" value="${v(f.k)}"></div><div><label class="lbl" for="fP">Prot.</label><input id="fP" inputmode="decimal" value="${v(f.p)}"></div><div><label class="lbl" for="fC">Carb.</label><input id="fC" inputmode="decimal" value="${v(f.c)}"></div><div><label class="lbl" for="fF">Grasa</label><input id="fF" inputmode="decimal" value="${v(f.f)}"></div></div>
-      <p class="hint" id="fHint">Copia los valores de la etiqueta. Si solo viene en kJ, divide entre 4,184.</p>
+      <div class="grid4" style="margin-top:12px"><div><label class="lbl" for="fK">kcal</label><input id="fK" inputmode="decimal"></div><div><label class="lbl" for="fP">Prot.</label><input id="fP" inputmode="decimal"></div><div><label class="lbl" for="fC">Carb.</label><input id="fC" inputmode="decimal"></div><div><label class="lbl" for="fF">Grasa</label><input id="fF" inputmode="decimal"></div></div>
+      <p class="hint" id="fEq" hidden></p>
+      <p class="hint" id="fHint" aria-live="polite"></p>
+      <button class="lnk b tareb" id="fKj" hidden></button>
       <div style="margin-top:18px"><button class="btn" id="fOk">Guardar</button>${editing ? '<button class="btn danger" id="fDel">Eliminar alimento</button>' : ''}</div>`
   });
   let basis = '100';
-  const val = id => { const x = num($(id, el).value); return isFinite(x) ? x : 0; };
+  const racG = () => { const x = num($('#fRac', el).value); return x > 0 ? x : null; };
+  // cifra de un campo en la base `to`; null si está vacío o si falta el peso de la ración
+  const valIn = (x, to) => {
+    const { v, b } = src[x], g = racG();
+    if (v == null || b === to) return v;
+    return g ? (to === 'rac' ? v * g / 100 : v * 100 / g) : null;
+  };
+  const paint = skip => { for (const x in NF) if (x !== skip) { const v = valIn(x, basis); $(NF[x], el).value = v == null ? '' : inv(v); } };
   function hint() {
-    const k = val('#fK'), est = 4 * val('#fP') + 4 * val('#fC') + 9 * val('#fF');
-    const h = $('#fHint', el);
-    if (k > 0 && est > 0 && Math.abs(est - k) / k > 0.15) { h.className = 'hint w'; h.textContent = `Ojo: los macros suman ${n0(est)} kcal y has puesto ${n0(k)}. Revisa la etiqueta (la fibra o el alcohol explican pequeñas diferencias).`; }
-    else { h.className = 'hint'; h.textContent = 'Copia los valores de la etiqueta. Si solo viene en kJ, divide entre 4,184.'; }
+    const [k, p, c, fa] = Object.keys(NF).map(x => valIn(x, basis) || 0), est = 4 * p + 4 * c + 9 * fa;
+    const per = basis === 'rac' ? (racG() ? 100 / racG() : null) : 1, k100 = per ? k * per : null;
+    const h = $('#fHint', el), eq = $('#fEq', el), kj = $('#fKj', el);
+    // los kJ son 4,184 veces las kcal: se nota porque multiplican por ~4 lo que suman los macros o porque pasan del máximo posible
+    const all = ['p', 'c', 'f'].every(x => src[x].v != null);
+    const isKj = k > 0 && (k100 > 900 || (all && k100 > 100 && k / est > 3.4 && k / est < 5));
+    kj.hidden = !isKj; if (isKj) kj.textContent = `Pasar ${n0(k)} kJ a ${n0(k / 4.184)} kcal`;
+    const o = basis === 'rac' ? '100' : 'rac', other = x => n1(valIn(x, o) || 0);
+    eq.hidden = !(k > 0 && racG());
+    if (!eq.hidden) eq.textContent = `${o === '100' ? 'Por 100 g' : `Por ración (${n1(racG())} g)`}: ${n0(valIn('k', o))} kcal · P ${other('p')} · C ${other('c')} · G ${other('f')}`;
+    let w = '';
+    if (isKj) w = 'Ese número parece estar en kJ, no en kcal.';
+    else if (per && (p + c + fa) * per > 105) w = `Los macros suman ${n0((p + c + fa) * per)} g por cada 100 g. Revisa si los valores son por ración o por 100 g.`;
+    else if (k > 0 && est > 0 && Math.abs(est - k) / k > 0.15) w = `Ojo: los macros suman ${n0(est)} kcal y has puesto ${n0(k)}. Revisa la etiqueta (la fibra o el alcohol explican pequeñas diferencias).`;
+    h.className = w ? 'hint w' : 'hint';
+    h.textContent = w || 'Copia los valores de la etiqueta. Si solo viene en kJ, escríbelos con los macros y te ofrezco pasarlos a kcal.';
+  }
+  function setBasis(to) {
+    if (to === basis) return;
+    if (loaded && to === '100' && !racG() && Object.values(src).some(x => x.b === 'rac' && x.v != null)) { toast('Indica antes cuántos gramos tiene la ración'); return; }
+    // las cifras ya guardadas se convierten; las tecleadas en un alimento nuevo se quedan como están
+    if (!loaded) for (const x in src) src[x].b = to;
+    basis = to;
+    $$('#fBase button', el).forEach(x => x.classList.toggle('on', x.dataset.b === to));
+    $('#fRacW', el).hidden = to !== 'rac';
+    paint(); hint();
   }
   function submit(close) {
-    const n = $('#fN', el).value.trim(), kRaw = num($('#fK', el).value);
+    const n = $('#fN', el).value.trim(), rac = racG();
     if (!n) { toast('Ponle un nombre'); return; }
-    if (!isFinite(kRaw) || kRaw < 0) { toast('Indica las kcal'); return; }
-    const rac = num($('#fRac', el).value);
-    if (basis === 'rac' && !(rac > 0)) { toast('Indica cuántos gramos tiene la ración'); return; }
-    const m = basis === 'rac' ? 100 / rac : 1;
-    if (kRaw * m > 900) { toast(`Eso serían ${n0(kRaw * m)} kcal por 100 g, imposible: revisa si son kJ o si es por ración`); return; }
+    if (basis === 'rac' && !rac) { toast('Indica cuántos gramos tiene la ración'); return; }
+    const k = valIn('k', '100'), x100 = x => valIn(x, '100') || 0;
+    if (k == null || k < 0) { toast('Indica las kcal'); return; }
+    if (k > 900) { toast(`Eso serían ${n0(k)} kcal por 100 g, imposible: revisa si son kJ o si es por ración`); return; }
     const u = (food && food.u ? food.u.filter(x => x[0] !== 'ración') : []);
     if (rac > 0) u.unshift(['ración', rac]);
-    const obj = { key: editing ? food.key : 'm:' + uid(), n, b: $('#fB', el).value.trim(), bc: $('#fBc', el).value.replace(/\D/g, ''), k: kRaw * m, p: val('#fP') * m, c: val('#fC') * m, f: val('#fF') * m, u, src: 'mio' };
+    const obj = { key: editing ? food.key : 'm:' + uid(), n, b: $('#fB', el).value.trim(), bc: $('#fBc', el).value.replace(/\D/g, ''), k, p: x100('p'), c: x100('c'), f: x100('f'), u, src: 'mio' };
     const i = S.foods.findIndex(x => x.key === obj.key);
     if (i >= 0) S.foods[i] = obj; else S.foods.push(obj);
     S.favs = S.favs.map(x => x.key === obj.key ? snap(obj) : x);
@@ -929,7 +962,8 @@ function openFoodForm({ food = null, prefill = {}, onSaved } = {}) {
   el.addEventListener('click', async e => {
     const b = e.target.closest('button');
     if (!b || !el.contains(b)) return;
-    if (b.dataset.b) { basis = b.dataset.b; $$('#fBase button', el).forEach(x => x.classList.toggle('on', x === b)); $('#fRacW', el).hidden = basis !== 'rac'; }
+    if (b.dataset.b) setBasis(b.dataset.b);
+    else if (b.id === 'fKj') { const x = valIn('k', basis); src.k = { v: x / 4.184, b: basis }; paint(); hint(); }
     else if (b.id === 'fOk') submit(el._close);
     else if (b.id === 'fDel') {
       if (!await ask('Eliminar alimento', 'Los registros que ya tengas en el diario se mantienen.', 'Eliminar', true)) return;
@@ -937,8 +971,13 @@ function openFoodForm({ food = null, prefill = {}, onSaved } = {}) {
       save(); el._close(); renderMeals();
     }
   });
-  el.addEventListener('input', hint);
-  hint();
+  el.addEventListener('input', e => {
+    const x = Object.keys(NF).find(y => NF[y] === '#' + e.target.id);
+    if (x) { const v = num(e.target.value); src[x] = { v: isFinite(v) ? v : null, b: basis }; }
+    else if (e.target.id === 'fRac') paint();
+    hint();
+  });
+  paint(); hint();
 }
 
 /* ---------- ESCÁNER ---------- */

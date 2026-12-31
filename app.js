@@ -1432,7 +1432,7 @@ function renderSettings() {
     <button class="btn sec" id="xCsv">Exportar diario (CSV)</button>
     <button class="btn danger" id="xDel">Borrar todos los datos</button>
   </div>
-  <div class="card"><p class="src">Valores de referencia de alimentos básicos: medias de <a href="https://fdc.nal.usda.gov/">USDA FoodData Central</a> y BEDCA. Productos envasados: <a href="https://es.openfoodfacts.org/">Open Food Facts</a> (licencia ODbL), con los datos de la etiqueta que ha subido la comunidad; si ves un error, corrígelo y se guardará como alimento tuyo. Bocado no sustituye el consejo de un profesional sanitario.</p></div>`;
+  <div class="card"><p class="src">Valores de referencia de alimentos básicos: medias de <a href="https://fdc.nal.usda.gov/">USDA FoodData Central</a>, BEDCA y, en embutidos y quesos españoles, tablas de Moreiras y col. Productos envasados: <a href="https://es.openfoodfacts.org/">Open Food Facts</a> (licencia ODbL), con los datos de la etiqueta que ha subido la comunidad; si ves un error, corrígelo y se guardará como alimento tuyo. Bocado no sustituye el consejo de un profesional sanitario.</p></div>`;
   $('#v-ajustes').innerHTML = h;
 }
 function bindSettings() {
@@ -1622,8 +1622,9 @@ function matchFood(name) {
   const st = f => vars[0].some(v => norm(f.n).startsWith(v));
   const hits = [];
   foodPool().forEach((f, i) => {
-    const hay = norm(f.n + ' ' + (f.b || ''));
-    let hit = 0; vars.forEach(vs => { if (vs.some(v => hay.includes(v))) hit++; });
+    const hay = norm(f.n + ' ' + (f.b || '')), ts = hay.split(/[^a-z0-9]+/);
+    // solo a principio de palabra, y entera si es corta: «pollo» no es repollo ni «ron», boquerones
+    let hit = 0; vars.forEach(vs => { if (vs.some(v => ts.some(t => v.length > 3 ? t.startsWith(v) : t === v))) hit++; });
     if (!hit) return;
     hits.push([f, hit]);
     const sc = hit * 20 - hay.length / 15 - i / 400 + (lastUse(f.key) ? 6 : 0) + (f.src !== 'base' ? 2 : 0) + (st(f) ? 4 : 0);
@@ -1766,7 +1767,7 @@ function localParse(text) {
   return { items, missing, date: ayer ? addD(today(), -1) : today(), meal };
 }
 async function aiParse(text, img) {
-  const cands = foodPool().slice(0, 220);
+  const cands = foodPool().slice(0, 300);
   const list = cands.map((f, i) => `${i}|${f.n}${f.b ? ' (' + f.b + ')' : ''}|${Math.round(f.k)}/${n1(f.p)}/${n1(f.c)}/${n1(f.f)}${f.u && f.u.length ? '|' + f.u.map(u => u[0] + '=' + Math.round(u[1]) + 'g').join(',') : ''}`).join('\n');
   const T = sumE((S.days[today()] || { e: [] }).e), G = targets();
   const now = new Date();

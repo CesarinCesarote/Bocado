@@ -707,7 +707,7 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
   const choose = (food, init) => openQty({
     food, meal, date, mode, init: init || null,
     onDone: (r) => {
-      if (diary) { added++; toast(`Añadido a ${MEAL[r.meal]}`); }
+      if (diary) { added++; toast(`Añadido a ${MEAL[r.meal]}${r.oil ? ` con ${inv(Math.round(r.oil * 10) / 10)} g de aceite` : ''}`); }
       else { el._close(); onPick && onPick(r); }
     }
   });
@@ -763,6 +763,15 @@ function bindTare(root, open, set) {
   return hide;
 }
 
+/* ---------- ACEITE ---------- */
+// Alimentos que se suelen cocinar o aliñar con aceite: al añadirlos se puede apuntar en el mismo paso.
+// Nunca se suma solo, y queda como un alimento aparte que se edita o se borra como cualquier otro
+const OIL = BASE_MAP.get('b:Aceite de oliva');
+const OILY = /^(huevos?|claras?|pechuga|contramuslo|muslo|alitas|pollo|pavo|carne picada|filete|ternera|lomo de cerdo|solomillo|pierna de cordero|salmon|bacalao|gambas|langostinos|merluza|boquerones|atun fresco|lubina|dorada|trucha|caballa|calamar(es)?|sepia|pulpo|tofu|arroz|pasta|quinoa|cuscus|patatas?|boniato|garbanzos|lentejas|alubias|guisantes|pan (blanco|integral|de (barra|centeno|molde))|tomates?|lechuga|espinacas|brocoli|coliflor|zanahoria|cebolla|pimientos?|calabacin|berenjena|champinones|judias verdes|calabaza|puerro|repollo|rucula|esparragos|alcachofas?)\b/;
+const NOOIL = /fiambre|york|ahumad|frit|en aceite|rebozad|empanad|con aceite|con leche/;
+const takesOil = f => !!OIL && (f.src === 'base' || f.src === 'mio') && OILY.test(norm(f.n)) && !NOOIL.test(norm(f.n));
+const isOil = e => /^aceite\b/.test(norm(e.n));
+
 /* ---------- CANTIDAD ---------- */
 function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry = null, init = null, onDone }) {
   const units = [['g', 1], ...unitsOf(food)];
@@ -776,6 +785,8 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
   if (!units.some(u => u[0] === unit)) { unit = 'g'; qty = entry ? entry.g : init ? init.g : 100; }
   const diary = mode === 'diary';
   const canFix = food.src !== 'receta';
+  const oilOn = diary && !entry && takesOil(food), oilU = oilOn ? unitsOf(OIL) : [];
+  let oil = ''; // '' = nada, nombre de la unidad, o 'g' = gramos escritos
   const per = () => `Por 100 g: ${n0(food.k)} kcal · P ${n1(food.p)} · C ${n1(food.c)} · G ${n1(food.f)}`;
   const orig = food; // al volver al estado de partida se conservan los valores con los que se guardó
   const el = sheet({
@@ -790,6 +801,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
       <button class="lnk b" id="qUW" hidden style="padding:6px 0;text-align:left"></button>
       ${tareHTML('Restar plato, hueso o sobras', 'Plato o sobras')}
       <div class="qchips" id="qCh"></div>
+      ${oilOn ? `<label class="lbl">¿Con aceite de oliva?</label><div class="seg sm" id="qOil"><button data-oil="" class="on" aria-pressed="true">Nada</button>${[...oilU].sort((a, b) => a[1] - b[1]).map(([l]) => `<button data-oil="${esc(l)}" aria-pressed="false">${esc(l[0].toUpperCase() + l.slice(1))}</button>`).join('')}<button data-oil="g" aria-pressed="false">Gramos</button></div><input id="qOilG" inputmode="decimal" placeholder="Gramos de aceite" aria-label="Gramos de aceite" hidden style="margin-top:8px"><p class="hint" id="qOilH" aria-live="polite" hidden></p>` : ''}
       ${diary ? `<label class="lbl">Comida</label><div class="seg sm" id="qM">${MEALS.map(([k, l]) => `<button data-m="${k}" class="${k === meal ? 'on' : ''}">${l}</button>`).join('')}</div>` : ''}
       <p class="per" id="qPer">${per()}</p>
       ${food.fix ? `<p class="hint w">${fixNote(food)}</p>` : ''}
@@ -799,6 +811,19 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
   });
   const grams = () => { const q = num($('#qQ', el).value); const u = units.find(x => x[0] === $('#qU', el).value) || units[0]; return isFinite(q) && q > 0 ? q * u[1] : 0; };
   let prevU = null, prevQ = null;
+  // aceite elegido: null si nada; g = 0 si falta escribir los gramos
+  const oilPick = () => {
+    if (!oil) return null;
+    if (oil === 'g') { const g = num($('#qOilG', el).value); return { unit: 'g', qty: g, g: g > 0 && isFinite(g) ? g : 0 }; }
+    return { unit: oil, qty: 1, g: oilU.find(u => u[0] === oil)[1] };
+  };
+  function updOil() {
+    if (!oilOn) return;
+    const o = oilPick(), had = mealOf(date, meal).filter(isOil).reduce((a, e) => a + e.g, 0), h = $('#qOilH', el), t = [];
+    if (o && o.g) t.push(`+${n0(o.g * OIL.k / 100)} kcal (${inv(Math.round(o.g * 10) / 10)} g). Se apunta aparte.`);
+    if (had) t.push(`Ya tienes ${inv(Math.round(had * 10) / 10)} g de aceite en ${MEAL[meal]}.`);
+    h.textContent = t.join(' '); h.hidden = !t.length;
+  }
   function upd() {
     const g = grams();
     if (document.activeElement !== $('#qG', el)) $('#qG', el).value = g ? inv(Math.round(g * 10) / 10) : '';
@@ -813,13 +838,20 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
     const g = grams();
     if (!(g > 0)) { toast('Indica una cantidad'); return; }
     const u = $('#qU', el).value, q = num($('#qQ', el).value);
+    let oilG = 0;
     if (!diary) { close(); onDone && onDone({ food, g, unit: u, qty: q }); return; }
     if (entry) {
       Object.assign(entry, { g, unit: u, qty: q, m: meal });
       if (food.key !== entry.key) Object.assign(entry, { key: food.key, n: food.n, b: food.b || '', k: food.k, p: food.p, c: food.c, f: food.f, src: food.src });
       pushRecent(food, u, q); stampTarget(date); save();
-    } else addEntry(date, meal, food, g, u, q);
-    close(); onDone && onDone({ meal, g });
+    } else {
+      const o = oilPick();
+      if (o && !o.g) { toast('Indica los gramos de aceite'); return; }
+      addEntry(date, meal, food, g, u, q);
+      if (o) { addEntry(date, meal, OIL, o.g, o.unit, o.qty); pushRecent(food, u, q); save(); } // el alimento queda el primero en recientes
+      oilG = o ? o.g : 0;
+    }
+    close(); onDone && onDone({ meal, g, oil: oilG });
   }
   el.addEventListener('click', e => {
     const b = e.target.closest('button');
@@ -832,7 +864,12 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
       $('#qFav', el).innerHTML = (isFav(food.key) ? IC.starOn : IC.star) + ' Favorito';
       upd();
     }
-    else if (b.dataset.m) { meal = b.dataset.m; $$('#qM button', el).forEach(x => x.classList.toggle('on', x === b)); if (!entry) $('#qOk', el).textContent = 'Añadir a ' + MEAL[meal]; }
+    else if (b.dataset.oil != null) {
+      oil = b.dataset.oil;
+      $$('#qOil button', el).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+      const i = $('#qOilG', el); i.hidden = oil !== 'g'; updOil(); if (oil === 'g') i.focus();
+    }
+    else if (b.dataset.m) { meal = b.dataset.m; updOil(); $$('#qM button', el).forEach(x => x.classList.toggle('on', x === b)); if (!entry) $('#qOk', el).textContent = 'Añadir a ' + MEAL[meal]; }
     else if (b.id === 'qOk') submit(el._close);
     else if (b.id === 'qFav') { toggleFav(food); b.innerHTML = isFav(food.key) ? IC.starOn + ' Favorito' : IC.star + ' Favorito'; }
     else if (b.id === 'qFix') openFoodForm({
@@ -870,6 +907,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
     const opt = [...$('#qU', el).options].find(o => o.value === prevU); if (opt) opt.textContent = `${prevU} (${per} g)`;
     $('#qUW', el).hidden = true; toast(`Guardado: 1 ${prevU} = ${per} g`); prevU = null;
   });
+  if (oilOn) $('#qOilG', el).addEventListener('input', updOil);
   $('#qQ', el).addEventListener('focus', e => e.target.select());
   $('#qU', el).addEventListener('change', e => {
     hideTare();
@@ -879,7 +917,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
     $('#qQ', el).value = nu[0] === 'g' ? inv(Math.round(g || 100)) : '1';
     upd();
   });
-  upd();
+  upd(); updOil();
 }
 
 /* ---------- ALIMENTO PROPIO ---------- */

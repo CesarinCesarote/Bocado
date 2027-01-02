@@ -56,8 +56,9 @@ const DEF = () => ({
   manual: { on: false, k: 2000, p: 120, c: 240, f: 60 },
   weights: [], measures: [], days: {}, foods: [], off: {}, recents: [], favs: [], recipes: [], chat: [], inboxDone: [], learn: null, lastCheck: null, lastBackup: null
 });
-let S;
+let S, heirMemo = null;
 function load() {
+  heirMemo = null;
   let d = null;
   try { const raw = localStorage.getItem(KEY); if (raw) d = JSON.parse(raw); } catch (e) { d = null; }
   if (d && d.v) {
@@ -71,6 +72,7 @@ function load() {
   }
 }
 function save() {
+  heirMemo = null;
   try { localStorage.setItem(KEY, JSON.stringify(S)); }
   catch (e) { toast('No se ha podido guardar. Exporta una copia en Ajustes.'); }
 }
@@ -137,9 +139,15 @@ function getFood(key) {
   if (t === 'r:') { const r = S.recipes.find(x => 'r:' + x.id === key); return r ? recipeFood(r) : null; }
   return null;
 }
-const isFav = key => S.favs.some(f => f.key === key);
+// Un alimento tuyo que corrige a otro (`of`, o el mismo código de barras) ocupa su sitio en recientes, habituales, favoritos,
+// búsquedas y chat. Se calcula al vuelo: si borras el tuyo, vuelve el original
+const heirs = () => heirMemo || (heirMemo = new Map(S.foods.flatMap(f => [f.of, f.bc && 'o:' + f.bc].filter(Boolean).map(k => [k, f.key]))));
+const live = key => heirs().get(key) || key;
+const liveFood = f => { const k = live(f.key); return k === f.key ? f : getFood(k) || f; };
+const liveList = fs => [...new Map(fs.map(f => liveFood(getFood(f.key) || f)).map(f => [f.key, f])).values()];
+const isFav = key => S.favs.some(f => live(f.key) === live(key));
 function toggleFav(food) {
-  if (isFav(food.key)) S.favs = S.favs.filter(f => f.key !== food.key);
+  if (isFav(food.key)) S.favs = S.favs.filter(f => live(f.key) !== live(food.key));
   else S.favs.unshift(snap(food));
   save();
 }
@@ -148,7 +156,7 @@ function pushRecent(food, unit, qty) {
   S.recents.unshift({ key: food.key, food: snap(food), unit, qty });
   if (S.recents.length > 60) S.recents.length = 60;
 }
-const lastUse = key => S.recents.find(r => r.key === key);
+const lastUse = key => S.recents.find(r => r.key === key) || S.recents.find(r => live(r.key) === key);
 // cantidad guardada -> { unit, qty, g } con el peso actual de la unidad; si esa unidad ya no existe, null
 function useNow(food, unit, qty) {
   if (unit === 'g') return { unit, qty, g: qty };
@@ -163,13 +171,13 @@ function mealHabits(m, date) {
     const w = 0.5 ** ((dms(date) - dms(d)) / 864e5 / 14), seen = new Set();
     for (const e of S.days[d].e) {
       if (e.m !== m || !e.key || e.src === 'macro' || !(e.g > 0)) continue;
-      const h = by.get(e.key) || { n: 0, sc: 0 };
-      if (!seen.has(e.key)) { h.n++; h.sc += w; seen.add(e.key); }
-      h.e = e; by.set(e.key, h);
+      const key = live(e.key), h = by.get(key) || { n: 0, sc: 0 };
+      if (!seen.has(key)) { h.n++; h.sc += w; seen.add(key); }
+      h.e = e; h.key = key; by.set(key, h);
     }
   }
-  return [...by.values()].filter(h => h.n >= 2).sort((a, b) => b.sc - a.sc).slice(0, 6).map(({ e }) => {
-    const lu = lastUse(e.key), food = getFood(e.key) || (lu && lu.food) || { key: e.key, n: e.n, b: e.b || '', k: e.k, p: e.p, c: e.c, f: e.f, u: [], src: e.src };
+  return [...by.values()].filter(h => h.n >= 2).sort((a, b) => b.sc - a.sc).slice(0, 6).map(({ e, key }) => {
+    const lu = lastUse(key), food = getFood(key) || (lu && lu.food) || { key: e.key, n: e.n, b: e.b || '', k: e.k, p: e.p, c: e.c, f: e.f, u: [], src: e.src };
     return { food, use: useNow(food, e.unit || 'g', e.qty != null ? e.qty : e.g) || { unit: 'g', qty: Math.round(e.g * 10) / 10, g: e.g } };
   });
 }
@@ -197,7 +205,7 @@ function nearWord(w, t) {
 function localSearch(q, noRecipes) {
   const all = norm(q).split(/\s+/).filter(Boolean), main = all.filter(w => !STOP.has(w)), words = (main.length ? main : all).map(wordForms);
   if (!words.length) return [];
-  const pool = [...(noRecipes ? [] : S.recipes.map(recipeFood)), ...S.foods, ...Object.values(S.off), ...BASE];
+  const pool = [...(noRecipes ? [] : S.recipes.map(recipeFood)), ...S.foods, ...Object.values(S.off), ...BASE].filter(f => live(f.key) === f.key);
   const toks = s => s.split(/[^a-z0-9]+/).filter(Boolean);
   // lo escrito vale en cualquier parte del nombre; las otras formas, solo a principio de palabra (y entera si es corta: «sal» no es salmón)
   const formIn = (ts, v) => ts.some(t => v.length > 3 ? t.startsWith(v) : t === v);
@@ -298,8 +306,8 @@ function offFood(p, code) {
 }
 const OFF_FIELDS = 'code,product_name,product_name_es,brands,nutriments,serving_quantity,product_quantity,categories_tags';
 async function lookupBarcode(code) {
-  const mine = S.foods.find(f => f.bc === code);
-  if (mine) return mine;
+  const mine = live('o:' + code);
+  if (mine !== 'o:' + code) return getFood(mine);
   if (S.off[code]) return S.off[code];
   const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=${OFF_FIELDS}`);
   if (!r.ok && r.status !== 404) throw new Error('net');
@@ -377,11 +385,11 @@ function toast(msg, action, fn) {
   clearTimeout(toastT);
   toastT = setTimeout(() => t.classList.remove('on'), action ? 5000 : 2400);
 }
-function ask(title, msg, ok = 'Aceptar', danger = false) {
+function ask(title, msg, ok = 'Aceptar', danger = false, no = 'Cancelar') {
   return new Promise(res => {
     const el = document.createElement('div');
     el.className = 'dlg';
-    el.innerHTML = `<div class="dlg-b" role="alertdialog" aria-modal="true"><h3>${esc(title)}</h3><p>${esc(msg)}</p><div class="dlg-a"><button class="no">Cancelar</button><button class="yes ${danger ? 'dz' : ''}">${esc(ok)}</button></div></div>`;
+    el.innerHTML = `<div class="dlg-b" role="alertdialog" aria-modal="true"><h3>${esc(title)}</h3><p>${esc(msg)}</p><div class="dlg-a"><button class="no">${esc(no)}</button><button class="yes ${danger ? 'dz' : ''}">${esc(ok)}</button></div></div>`;
     document.body.appendChild(el);
     const done = v => { el.remove(); res(v); };
     $('.no', el).onclick = () => done(false);
@@ -665,11 +673,11 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
   function drawTab() {
     $$('#pChips .chip[data-t]', el).forEach(b => b.classList.toggle('on', b.dataset.t === tab && !q));
     let arr = [], empty = '';
-    if (tab === 'rec') { arr = S.recents.map(r => getFood(r.key) || r.food); empty = 'Aquí aparecerá lo que añadas, con la última cantidad que usaste.'; }
-    else if (tab === 'fav') { arr = S.favs.map(f => getFood(f.key) || f); empty = 'Marca alimentos con la estrella para tenerlos aquí.'; }
+    if (tab === 'rec') { arr = liveList(S.recents.map(r => r.food)); empty = 'Aquí aparecerá lo que añadas, con la última cantidad que usaste.'; }
+    else if (tab === 'fav') { arr = liveList(S.favs); empty = 'Marca alimentos con la estrella para tenerlos aquí.'; }
     else if (tab === 'mine') { arr = S.foods.slice().sort((a, b) => a.n.localeCompare(b.n)); empty = 'Crea tus propios alimentos con «+ Manual».'; }
     else if (tab === 'rcp') { arr = S.recipes.map(recipeFood); empty = 'Crea recetas en la pestaña Mis comidas.'; }
-    else { arr = BASE; }
+    else { arr = liveList(BASE); }
     if (mode === 'recipe') arr = arr.filter(f => f.src !== 'receta');
     const hab = diary && tab === 'rec' ? mealHabits(meal, date) : [];
     if (hab.length) {
@@ -683,13 +691,16 @@ function openPicker({ meal = 'desayuno', date = curDay, mode = 'diary', onPick }
   }
   function drawSearch(online, state) {
     const loc = localSearch(q, mode === 'recipe');
+    // lo que ya has corregido no vuelve a salir con los valores originales
+    const none = online && !online.length;
+    if (online) online = online.filter(f => live(f.key) === f.key || !loc.some(x => x.key === live(f.key))).map(liveFood);
     cur = loc.concat(online || []); use = [];
     let h = loc.length ? `${loc.fuzzy ? '<div class="sect" style="margin-top:4px">Quizá buscabas</div>' : ''}<div class="card list" style="padding-block:2px">${listHTML(loc, true)}</div>` : '';
     h += `<div class="sect">Open Food Facts · productos en España ${state === 'load' ? '<i class="spin"></i>' : ''}</div>`;
     if (state === 'err') h += '<p class="empty">Sin conexión con Open Food Facts. Prueba a escanear el código o añádelo a mano.</p>';
     else if (state === 'short') h += '<p class="empty">Escribe al menos 3 letras para buscar productos.</p>';
     else if (online && online.length) h += `<div class="card list" style="padding-block:2px">${listHTML(online, false, loc.length)}</div>`;
-    else if (state === 'done') h += '<p class="empty">Sin resultados. Prueba con la marca o escanea el código.</p>';
+    else if (state === 'done') h += !none ? '<p class="empty">Ya lo tienes arriba.</p>' : '<p class="empty">Sin resultados. Prueba con la marca o escanea el código.</p>';
     res.innerHTML = h;
   }
   function onQuery() {
@@ -858,7 +869,7 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
     if (!b || !el.contains(b)) return;
     if (b.dataset.v) { hideTare(); $('#qQ', el).value = inv(+b.dataset.v); upd(); }
     else if (b.dataset.st) {
-      food = b.dataset.st === orig.key ? orig : getFood(b.dataset.st);
+      food = b.dataset.st === orig.key ? orig : liveFood(getFood(b.dataset.st));
       $$('#qSt button', el).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
       $('#qN', el).textContent = food.n; $('#qPer', el).textContent = per();
       $('#qFav', el).innerHTML = (isFav(food.key) ? IC.starOn : IC.star) + ' Favorito';
@@ -921,6 +932,24 @@ function openQty({ food, meal = 'desayuno', date = curDay, mode = 'diary', entry
 }
 
 /* ---------- ALIMENTO PROPIO ---------- */
+// Al corregir un alimento, lo ya apuntado conserva los valores malos. Si hay registros o recetas con ellos, ofrece corregirlos
+// también (los gramos no cambian). Solo toca los que tienen justo los valores anteriores
+async function offerPast(key, was, nf) {
+  const V = ['k', 'p', 'c', 'f'], same = (a, b) => V.every(x => Math.abs((+a[x] || 0) - (+b[x] || 0)) < 0.05);
+  const olds = was.filter(o => !same(o, nf)); if (!olds.length) return;
+  const hit = e => e.key === key && olds.some(o => same(o, e));
+  const es = Object.values(S.days).flatMap(o => (o.e || []).filter(hit)), rs = S.recipes.filter(r => r.items.some(hit)), its = rs.flatMap(r => r.items.filter(hit));
+  if (!es.length && !its.length) return;
+  const cnt = (n, a, b) => n ? `${n} ${n === 1 ? a : b}` : '', what = [cnt(es.length, 'registro', 'registros'), cnt(rs.length, 'receta', 'recetas')].filter(Boolean).join(' y ');
+  const o = (es[0] || its[0]), val = x => `${n0(x.k)} kcal · P ${n1(x.p)} · C ${n1(x.c)} · G ${n1(x.f)}`;
+  if (!await ask('¿Corregir también lo anterior?', `Tienes ${what} con los valores de antes.\n\nAntes: ${val(o)}\nAhora: ${val(nf)}\n(por 100 g)\n\nDéjalo como está si el producto ha cambiado y antes estaba bien.`, 'Corregir', false, 'Dejarlo')) return;
+  const { k, p, c, f } = nf, back = [];
+  const put = (e, v) => { back.push([e, Object.assign({}, e)]); Object.assign(e, v); };
+  es.forEach(e => put(e, { key: nf.key, n: nf.n, b: nf.b || '', src: nf.src, k, p, c, f }));
+  its.forEach(e => put(e, { key: nf.key, n: nf.n, k, p, c, f }));
+  save(); render();
+  toast(`Corregido en ${what}`, 'Deshacer', () => { back.forEach(([e, v]) => Object.assign(e, v)); save(); render(); });
+}
 function openFoodForm({ food = null, prefill = {}, onSaved } = {}) {
   const editing = food && food.src === 'mio';
   const f = Object.assign({ n: '', b: '', bc: '', k: '', p: '', c: '', f: '' }, food ? snap(food) : {}, prefill);
@@ -990,12 +1019,19 @@ function openFoodForm({ food = null, prefill = {}, onSaved } = {}) {
     const u = (food && food.u ? food.u.filter(x => x[0] !== 'ración') : []);
     if (rac > 0) u.unshift(['ración', rac]);
     const obj = { key: editing ? food.key : 'm:' + uid(), n, b: $('#fB', el).value.trim(), bc: $('#fBc', el).value.replace(/\D/g, ''), k, p: x100('p'), c: x100('c'), f: x100('f'), u, src: 'mio' };
-    const i = S.foods.findIndex(x => x.key === obj.key);
+    const i = S.foods.findIndex(x => x.key === obj.key), was = food ? [food, getFood(food.key)].filter(Boolean).map(({ k, p, c, f }) => ({ k, p, c, f })) : [];
+    // con otro nombre y sin el mismo código es un alimento nuevo, no una corrección
+    if (editing) { if (i >= 0 && S.foods[i].of) obj.of = S.foods[i].of; }
+    else if (food && ((food.bc && food.bc === obj.bc) || norm(food.n).trim() === norm(n))) {
+      obj.of = food.key;
+      if (S.unitW && S.unitW[food.key]) S.unitW[obj.key] = Object.assign({}, S.unitW[food.key]);
+    }
     if (i >= 0) S.foods[i] = obj; else S.foods.push(obj);
     S.favs = S.favs.map(x => x.key === obj.key ? snap(obj) : x);
     save(); close(); toast('Alimento guardado');
     onSaved && onSaved(obj);
     if (view === 'comidas') renderMeals();
+    if (editing || obj.of) offerPast(food.key, was, obj);
   }
   el.addEventListener('click', async e => {
     const b = e.target.closest('button');
@@ -1108,7 +1144,7 @@ function renderMeals() {
   h += `<div class="card"><div class="ch-h"><h3>Mis alimentos</h3><button class="lnk b" id="mNewF">+ Nuevo</button></div>`;
   h += S.foods.length ? `<div class="list">${S.foods.slice().sort((a, b) => a.n.localeCompare(b.n)).map(f => `<button class="it" data-f="${esc(f.key)}"><div class="grow"><div class="nm">${esc(f.n)}</div><div class="sub">${f.b ? esc(f.b) + ' · ' : ''}${f.bc ? 'EAN ' + esc(f.bc) : 'sin código'}</div></div><div class="kc"><b>${n0(f.k)}</b><span class="sub">kcal/100 g</span></div></button>`).join('')}</div>` : '<p class="mut" style="font-size:15px;margin:0 0 6px">Productos que no están en la base o cuyos valores has corregido.</p>';
   h += '</div>';
-  if (S.favs.length) h += `<div class="card"><div class="ch-h"><h3>Favoritos</h3></div><div class="list">${S.favs.map(f => `<div class="it"><div class="grow"><div class="nm">${esc(f.n)}</div><div class="sub">${n0(f.k)} kcal/100 g</div></div><button class="ib xb" data-uf="${esc(f.key)}" aria-label="Quitar de favoritos">${IC.x}</button></div>`).join('')}</div></div>`;
+  if (S.favs.length) h += `<div class="card"><div class="ch-h"><h3>Favoritos</h3></div><div class="list">${S.favs.map(f => [f.key, liveFood(f)]).map(([key, f]) => `<div class="it"><div class="grow"><div class="nm">${esc(f.n)}</div><div class="sub">${n0(f.k)} kcal/100 g</div></div><button class="ib xb" data-uf="${esc(key)}" aria-label="Quitar de favoritos">${IC.x}</button></div>`).join('')}</div></div>`;
   $('#v-comidas').innerHTML = h;
 }
 function bindMeals() {
@@ -1645,7 +1681,7 @@ const autoMeal = () => { const h = new Date().getHours(); return h < 11 ? 'desay
 function detectMeal(n) { for (const [w, m] of MEALW) if (new RegExp('(^|[^a-z])' + w).test(n)) return m; return null; }
 function foodPool(noRecipes) {
   const seen = new Set(), out = [];
-  const add = f => { if (f && !seen.has(f.key)) { seen.add(f.key); out.push(f); } };
+  const add = f => { f = f && liveFood(f); if (f && !seen.has(f.key)) { seen.add(f.key); out.push(f); } };
   S.recents.forEach(r => add(getFood(r.key) || r.food));
   S.favs.forEach(f => add(getFood(f.key) || f));
   if (!noRecipes) S.recipes.forEach(r => add(recipeFood(r)));
@@ -1785,7 +1821,7 @@ function localParse(text) {
     let f = r.food;
     // «arroz hervido», «pechuga al horno»: el estado que ha dicho manda sobre el parecido del nombre
     const tw = TWINS.get(f.key), ss = saidState(seg);
-    if (tw && tw[ss]) f = getFood(tw[ss].key);
+    if (tw && tw[ss]) f = liveFood(getFood(tw[ss].key));
     let unit = 'g', q = grams, g = grams, est = false;
     if (g == null) {
       const u = unitGrams(f, unitW) || (qty != null && !unitW && f.u && f.u.length ? unitsOf(f)[0] : null);
@@ -2024,7 +2060,7 @@ function bindChat() {
     }
     else if (b.dataset.pd) { const m = find(b.dataset.pd); if (m) { m.prop.status = 'discarded'; save(); renderChat(); } }
     else if (b.dataset.si != null) {
-      const m = find(b.dataset.pm), it = m && m.prop.status === 'pending' && m.prop.items[+b.dataset.si], f = getFood(b.dataset.st);
+      const m = find(b.dataset.pm), it = m && m.prop.status === 'pending' && m.prop.items[+b.dataset.si], f = liveFood(getFood(b.dataset.st));
       if (it && f) { const y = window.scrollY; it.food = snap(f); it.est = !!it.eq; save(); renderChat(); requestAnimationFrame(() => window.scrollTo(0, y)); }
     }
     else if (b.dataset.pi != null) { const m = find(b.dataset.pm); if (m && m.prop.status === 'pending') propItemMenu(m, +b.dataset.pi); }
